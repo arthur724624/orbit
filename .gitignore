@@ -1,0 +1,9 @@
+.venv/
+.orbit-ai/
+.orbit/
+.check/
+__pycache__/
+*.pyc
+dist/
+tmp*/
+docs/evidence/

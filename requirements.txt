@@ -1,0 +1,13 @@
+defusedxml==0.7.1
+et_xmlfile==2.0.0
+icalendar==7.3.3
+lxml==6.2.1
+openpyxl==3.1.5
+pillow==13.0.0
+pypdf==7.4.2
+python-dateutil==4.0.0
+python-docx==1.2.0
+python-pptx==1.0.2
+typing_extensions==4.16.0
+tzdata==2026.6
+xlsxwriter==3.3.7
