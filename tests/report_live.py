@@ -13,6 +13,11 @@ def summary(run):
     if sorted(r['index'] for r in rows)!=list(range(1,81)):raise ValueError('Need 80 distinct tasks')
     model=rows[0]['model']
     assert all(r['model']==model for r in rows)
+    for r in rows:
+        ai=[s for s in r['steps'] if s.get('source')=='本机 AI']
+        if r['real']:
+            assert len(ai)==(4 if r['role']=='Team' else 1)
+            assert all(s['metrics']['tokens']>0 and s['metrics']['model']==model for s in ai)
     roles={}
     for role in dict.fromkeys(r['role'] for r in rows):
         group=[r for r in rows if r['role']==role]

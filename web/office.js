@@ -289,15 +289,20 @@ function makeOffice(onPick) {
      el.style.transform='translate('+x.toFixed(1)+'px,'+y.toFixed(1)+'px) translate(-50%,-112%)';
      el.classList.toggle('sel',f);el.classList.toggle('busy',i===busy);
      const state=states[i]||'待命';
-     el.dataset.state=state;
-     el.querySelector('em').textContent=state;
-     el.title=Team[i].role+' · '+state;
+     if(el.dataset.state!==state){
+       el.dataset.state=state;
+       el.querySelector('em').textContent=state;
+       el.title=Team[i].role+' · '+state;
+     }
      ob.ring.visible=f||busy===i;ob.a.visible=focused<0||f||ob.z<people[focused].z-1;
    }
  }
  let states=[],frames=0;
  view.dataset.renderer=renderer?'WebGL':'Canvas';
- function active(i,next=[]){busy=i;states=next;dirty=true}
+ function active(i,next=[]){
+   if(i===busy&&next.length===states.length&&next.every((value,n)=>value===states[n]))return;
+   busy=i;states=next.slice();dirty=true
+ }
  let last=0;
  function tick(t){
    requestAnimationFrame(tick);

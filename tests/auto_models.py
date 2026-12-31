@@ -8,7 +8,7 @@ from runtime import Queue
 from inference import infer
 
 if __name__=='__main__':
-    dest=ROOT/'docs/evidence/rc2'/str(time.time_ns()//1000000)
+    dest=ROOT/'docs/evidence/rc4'/str(time.time_ns()//1000000)
     dest.mkdir(parents=True,exist_ok=True)
     print('Evidence',dest,flush=True)
     with SERVICE,tempfile.TemporaryDirectory(dir=ROOT) as tmp, Queue(tmp,infer) as q:
@@ -32,6 +32,25 @@ if __name__=='__main__':
             assert [x['model'] for x in m['loaded']]==[m['model']]
             assert ('410.00','max(nums)','20.00')[i] in j['steps'][-1]['out']
         print('Auto-routing',models,flush=True)
+        # Cancel a real in-flight request. A subsequent job drains the same queue.
+        req=dict(project='isolation',target=1,model=BIG)
+        before=time.monotonic()
+        cancelled=q.submit(dict(req,key='interrupted',text='用简短文字说明 Python 变量与常量的差异，不写代码。'))
+        while cancelled['status']=='queued' and time.monotonic()-before<15:
+            time.sleep(.01)
+            cancelled=q.get('isolation',cancelled['id'])
+        assert cancelled['status']=='running'
+        time.sleep(.10)
+        cancelled=q.action(dict(project='isolation',action='cancel',rev=cancelled['rev'],id=cancelled['id']))
+        nextjob=q.submit(dict(req,key='after',text='只写 Python 表达式，求列表 a 中最小值。'))
+        while nextjob['status'] in ('queued','running','review') and time.monotonic()-before<400:
+            time.sleep(.1)
+            nextjob=q.get('isolation',nextjob['id'])
+        cancelled=q.get('isolation',cancelled['id'])
+        (dest/'cancellation.json').write_text(json.dumps([cancelled,nextjob],ensure_ascii=False,indent=2),encoding='utf8')
+        assert cancelled['status']=='cancelled' and not cancelled['files'] and not cancelled['history']
+        assert nextjob['status']=='done' and nextjob['steps'][0]['metrics']['model']==BIG
+        print('Cancellation, subsequent work',nextjob['steps'][0]['out'],flush=True)
         # Stop only the private process owned by this context. Exercise recovery without a fake provider.
         from office import reconnect
         SERVICE.close()
@@ -42,7 +61,8 @@ if __name__=='__main__':
             return j
         req=dict(project='isolation',key='offline',target=4,text='收入 600 支出 250',model=SMALL)
         failed=wait(q.submit(req))
-        assert failed['status']=='failed' and not failed['steps'][0].get('out')
+        assert failed['status']=='partial' and not failed['steps'][0].get('out')
+        assert failed['steps'][0]['error'] and failed['steps'][-1]['source']=='工具' and '350.00' in failed['steps'][-1]['out']
         tools=wait(q.submit(dict(req,key='tools',model='')))
         assert tools['status']=='done' and '350.00' in tools['steps'][0]['out']
         assert reconnect()['connected']

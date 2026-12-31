@@ -12,11 +12,12 @@ from zipfile import ZipFile
 def latest(p):
     return p.request.post(p.url+'api/state',headers={'X-Orbit':'1'},data={'project':'默认'}).json()['jobs'][0]
 
-def liveflow(p,assign,tmp,E):
+def liveflow(p,assign,tmp,E,tail=False):
     p.locator('#config').click()
     expect(p.locator('#ai-health')).to_contain_text('已连接',timeout=35000)
     p.locator('#models').select_option('auto')
     p.locator('#close').click()
+    if tail:return individual(p,assign,E,tail=True)
     attach(p,['budget.csv','brief.md'])
     assign(p,None,TASK)
     p.wait_for_function("()=>['已完成','失败','部分完成'].includes(document.querySelector('#body .pill')?.textContent)",timeout=420000)
@@ -32,12 +33,16 @@ def liveflow(p,assign,tmp,E):
     read(files,1)
     for name,body in files.items():
         (E/next(f['name'] for f in job['files'] if f['kind']==name)).write_bytes(body)
+    individual(p,assign,E)
+
+def individual(p,assign,E,tail=False):
     for role,text,files,expected,mark in [
             ('Atlas','查找 savings rate 依据',['brief.md'],'已完成','[1] L'),
             ('Luna','明早九点提醒我彩排，持续半小时，先给我看',[],'等待确认','2027-01-01 09:00'),
             ('Echo','审查草稿',['brief.md','budget.csv','review-draft.md'],'部分完成','因果'),
             ('Orion','安排制作 Excel 和 PPT 的团队分工，点名负责成员',[],'已完成','Vision')]:
-        p.locator('#close').click()
+        if tail and role in ('Atlas','Luna'):continue
+        if p.locator('#close').is_visible():p.locator('#close').click()
         if files:attach(p,files,role=='Echo')
         assign(p,role,text)
         expect(p.locator('#body .pill').first).to_have_text(expected,timeout=160000)

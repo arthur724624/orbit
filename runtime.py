@@ -1,6 +1,8 @@
 """One persistent scheduler. Only a matching in-flight revision can commit."""
 import json, time, secrets, sqlite3, threading, re
 from pathlib import Path
+import contracts
+from quantities import Clarify
 import workers, sources, calendar_tool, artifacts, hashlib, flow
 
 def uid(): return secrets.token_hex(12)
@@ -71,6 +73,8 @@ class Queue:
             if not row: raise ValueError('无此任务')
             return json.loads(row[0])
 
+    def plan_job(self,j):return flow.schedule(j)
+
     def submit(self,d):
         p=project_name(d['project'])
         k=d['key']
@@ -90,7 +94,8 @@ class Queue:
             if dup: return json.loads(dup[0])
             j=dict(id=uid(),key=k,project=p,time=now(),text=text,target=target,real=True,
                    model=model,rev=0,version=1,status='queued',index=0,history=[],files=[],sources=files,inputs=[{k:v for k,v in f.items() if k!='text'} for f in files])
-            j['steps']=flow.schedule(j)
+            j['clock']=self.clock or calendar_tool.datetime.now(calendar_tool.TZ).isoformat()
+            j['steps']=self.plan_job(j)
             if d.get('hold'):j['status']='paused'
             for s in j['steps']: s['id']=uid()
             return self.save(j)
@@ -104,18 +109,27 @@ class Queue:
             return [json.loads(row[0]) for row in self.db.execute('SELECT body FROM events WHERE project=?',(p,))]
 
     def store(self,j,s,items):
-        for name,raw in items:
-            if not raw: raise ValueError('空文件')
-            fid=uid()
-            base,ext=name.rsplit('.',1)
-            filename=f"{base}-v{j['version']}-{fid[:8]}.{ext}"
-            folder=self.root/j['id']
-            folder.mkdir(exist_ok=True)
-            path=folder/filename
-            with path.open('xb') as fp: fp.write(raw)
-            if path.read_bytes()!=raw: raise ValueError('文件回读不一致')
-            j['files'].append(dict(id=fid,name=filename,kind=base,who=s['who'],step=s['id'],
-                                   version=j['version'],provider=s['provider'],size=len(raw),sha=hashlib.sha256(raw).hexdigest()))
+        if any(not body for _,body in items):raise ValueError('空文件')
+        pending=[]
+        paths=[]
+        try:
+            for name,raw in items:
+                fid=uid()
+                base,ext=name.rsplit('.',1)
+                filename=f"{base}-v{j['version']}-{fid[:8]}.{ext}"
+                folder=self.root/j['id']
+                folder.mkdir(exist_ok=True)
+                path=folder/filename
+                with path.open('xb') as fp:
+                    paths.append(path)
+                    fp.write(raw)
+                if path.read_bytes()!=raw:raise ValueError('文件回读不一致')
+                pending.append(dict(id=fid,name=filename,kind=base,who=s['who'],step=s['id'],version=j['version'],
+                                    provider=s['provider'],size=len(raw),sha=hashlib.sha256(raw).hexdigest()))
+        except Exception:
+            for path in paths:path.unlink(missing_ok=True)
+            raise
+        j['files'].extend(pending)
 
     def download(self,p,id,fid):
         with self.cv:
@@ -126,8 +140,11 @@ class Queue:
                 raw=(self.root/id/f['name']).read_bytes()
                 if hashlib.sha256(raw).hexdigest()!=f['sha']: raise OSError()
             except OSError:
+                if f.get('old') or j['status'] in ACTIVE:
+                    raise ValueError('该版本文件损坏，请查看当前成果或修订重建')
                 j.update(status='partial',error=f['name']+' 已损坏或缺失，请重新生成')
                 f['stale']=True
+                contracts.assess(j)
                 self.save(j)
                 raise ValueError(j['error'])
             return f['name'],raw
@@ -135,6 +152,7 @@ class Queue:
     def confirm(self,j):
         e=j['event']
         p=j['project']
+        if e.get('version',j['version'])!=j['version']:raise ValueError('请重新预览')
         events=self.events(p)
         prev=next((x for x in events if x['uid']==e['uid']),None)
         if prev!=e['previous'] or calendar_tool.conflicts(e,events)!=e['conflicts']:
@@ -148,6 +166,7 @@ class Queue:
                 self.db.execute('INSERT OR REPLACE INTO events VALUES(?,?,?)',(p,e['uid'],dump(body)))
                 if body not in self.events(p):raise ValueError('本地待办回读失败')
             j.update(status='done',confirmed=True)
+            contracts.assess(j)
             return self.save(j)
 
     def action(self,d):
@@ -155,7 +174,7 @@ class Queue:
             j=self.get(d['project'],d['id'])
             if j['rev']!=d['rev']: return j
             action=d['action']
-            if action=='revise' and j['status'] in ('partial','done','failed','paused'):
+            if action=='revise' and j['status'] in ('partial','done','failed','paused','waiting'):
                 flow.revise(j,d)
                 return self.save(j)
             if action=='assign' and j['status']=='paused':
@@ -165,6 +184,7 @@ class Queue:
                 if s['stage'] not in ('模型撰写','英文讲稿'):
                     raise ValueError('该工具仅指定岗位可用，讲稿可在 Orion 和 Vision 之间改派')
                 if s['stage']=='英文讲稿' and w not in (0,5):raise ValueError('讲稿仅 Orion 或 Vision 可写')
+                if s.get('output') in contracts.OWNER and contracts.OWNER[s['output']]!=w:raise ValueError('所选成员没有该文件交付权限')
                 s.update(who=w)
                 j['version']+=1
                 return self.save(j)
@@ -173,7 +193,8 @@ class Queue:
             if action=='revoke' and j['inputs']:
                 for f in j['files']:
                     (self.root/j['id']/f['name']).unlink(missing_ok=True)
-                j.pop('issues',None)
+                for k in ('issues','contract','acceptance','question','pending_base','edit_text','repairsLog'):j.pop(k,None)
+                j['revoked']=True
                 j.update(sources=[],inputs=[],files=[],steps=[],index=0,history=[],status='cancelled',error='资料已撤权，已清除提取内容和执行记录。')
                 j.pop('event',None)
                 return self.save(j)
@@ -181,7 +202,9 @@ class Queue:
             if action in ('pause','cancel') and j['status'] in (*ACTIVE,'queued','waiting','paused'):
                 j.update(status='paused' if action=='pause' else 'cancelled',
                          error='已停止调度。已发出的模型请求可能仍在运行，迟到结果将丢弃。' if j['model'] and j['status'] in ACTIVE else '')
-            elif action=='resume' and j['status'] in ('paused','failed'):
+            elif action=='resume' and j['status']=='partial' and j.get('deferred') is not None:
+                j.update(status='queued',error='',index=j.pop('deferred'))
+            elif action=='resume' and j['status'] in ('paused','failed','partial') and j['index']<len(j['steps']):
                 j.update(status='queued',error='')
             else: raise ValueError('状态已变化，无法执行该操作')
             return self.save(j)
@@ -240,14 +263,24 @@ class Queue:
             items=[]
             try:
                 out=workers.execute(self,j,s)
+                contracts.compare(j,s,out)
                 out,items=artifacts.deliver(j,s,out)
                 if not out: raise ValueError('步骤没有有效输出')
                 s.update(out=out,end=now())
                 j['index']+=1
                 if j['status'] in ACTIVE: j['status']='done' if j['index']==len(j['steps']) else 'queued'
+            except Clarify as err:
+                s.update(out=str(err),end=now())
+                j.update(status='waiting',question=str(err),index=j['index']+1)
             except Exception as err:
                 s.update(end=now(),error=str(err)[:500] or type(err).__name__)
-                j.update(status='failed',error=s['error'])
+                from inference import ModelError
+                later=j['steps'][j['index']+1:]
+                # Only replay read-only deterministic steps when the user retries.
+                if ai and isinstance(err,ModelError) and not s.get('output') and later and all(
+                    x['stage'] in ('十进制计算','时段复算','依赖排序','独立复算','核算汇总') and not x.get('output') for x in later):
+                    j.update(deferred=j['index'],index=j['index']+1,status='queued')
+                else:j.update(status='failed',error=s['error'])
             with self.cv:
                 if self.closed: return
                 if self.get(j['project'],j['id'])['rev']==rev:
@@ -257,5 +290,13 @@ class Queue:
                         s.pop('out',None)
                         s.update(error='文件写入失败，请检查权限与空间')
                         j.update(status='failed',index=j['index']-1,error=s['error'])
+                    if s.get('error'):s.pop('out',None)
+                    if j['status']=='failed' and flow.current_files(j):j['status']='partial'
+                    if j['status']=='done' and 'deferred' in j:
+                        j.update(status='partial',error='工具已完成，本机 AI 失败。恢复服务后可重试。')
+                    s['readyMs']=now()-s['start']
+                    if s.get('output') and s['stage']=='模型撰写' and s.get('out'):
+                        s['verification']='文件回读与结构检查，内容需人工核实'
+                    contracts.assess(j)
                     j['history'].append(s.copy())
                     self.save(j)

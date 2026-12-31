@@ -16,6 +16,10 @@ def profile(p,assign,tmp,E):
         print(renderer,adapter,flush=True)
         if query:assert renderer=='Canvas'
         p.screenshot(path=E/f'{renderer}.png')
+        begin=p.evaluate("()=>[performance.now(),Number(document.querySelector('#view').dataset.frames||0)]")
+        p.wait_for_timeout(2000)
+        final=p.evaluate("()=>[performance.now(),Number(document.querySelector('#view').dataset.frames||0)]")
+        print('idle fps',renderer,round(1000*(final[1]-begin[1])/(final[0]-begin[0]),2),flush=True)
         attach(p,['budget.csv','brief.md'])
         p.locator('#prompt').fill(TASK)
         def sample():

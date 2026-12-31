@@ -136,12 +136,14 @@ def weekly(files):
 def evidence(files,query):
     sources=[f for f in files if not f.get('draft')]
     terms=set(re.findall(r'[a-z]{3,}|[\u4e00-\u9fff]{2}',query.lower()))
+    terms.update(re.findall(r'(?=([\u4e00-\u9fff]{2}))',query))
     terms-=set('the and are there evidence from with this for that'.split())
     matched=False
     excerpts=[]
     refs=[]
+    observations=[]
     for i,f in enumerate(sources,1):
-        refs.append(f"[{i}] {f['name']}, {f.get('url','local document')}.")
+        refs.append(f"[{i}] {f['name']}, {f.get('url','local document')}, {f.get('sha','')[:12]}.")
         matches=[]
         for n,line in enumerate(f['text'].splitlines(),1):
             if not line.strip():continue
@@ -149,7 +151,39 @@ def evidence(files,query):
             matched=matched or score>0
             matches.append((score,n,line))
         for score,n,line in sorted(matches,key=lambda x:-x[0])[:8]:
-            excerpts.append(f'[{i}] L{n}  '+line[:420]+('…（节选）' if len(line)>420 else ''))
+            hits=[line.lower().find(t) for t in terms if t in line.lower()]
+            start=max(0,min(hits)-100) if hits else 0
+            excerpt=line[start:start+420]
+            if score and re.search(r'\d',excerpt):observations.append((i,set(re.findall(r'\d+(?:\.\d+)?\s*[A-Za-z%]*',excerpt))))
+            excerpts.append(f'[{i}] L{n}  '+('…' if start else '')+excerpt+('…（节选）' if len(line)>420 else ''))
     if not excerpts:raise ValueError('缺少可定位的资料正文，请先选择文件')
     gap='' if matched else '证据不足：正文未命中提问关键词。以下仅为可核实的资料片段。\n'
+    if any(i!=k and a!=b for i,a in observations for k,b in observations):gap+='多个来源数字或单位存在潜在冲突，请按原文核对口径。\n'
     return gap+'原文摘录，不据此推断原因\n'+'\n'.join(excerpts)+'\n\nReferences\n'+'\n'.join(refs)
+
+def select_values(files,text):
+    from quantities import operation, number, TOKEN, Clarify
+    items=data_files(files)
+    if len(items)!=1:raise Clarify('请选择一张表和一个字段。')
+    f=items[0]
+    rows=table(f)
+    cols=[k for k in rows[0] if k and re.search(re.escape(k)+r'\s*列',text,re.I)]
+    if len(cols)!=1:raise Clarify('请用表头指定唯一的列名。')
+    col=cols[0]
+    first,last=2,len(rows)+1
+    match=re.search(r'第\s*(\d+)\s*(?:到|至|[-–])\s*(\d+)\s*行',text)
+    if match:first,last=map(int,match.groups())
+    elif '行' in text:raise Clarify('请指定第几到几行。表头为第 1 行。')
+    if not 2<=first<=last<=len(rows)+1:raise Clarify('范围越界，第一行是表头。')
+    samples=[]
+    units=set()
+    for i in range(first,last+1):
+        v=rows[i-2][col].strip()
+        m=TOKEN.fullmatch(v)
+        if not m:raise Clarify(f'第 {i} 行 {col} 为空、公式或非数值，请先核实。')
+        units.add((m['unit'] or '',bool(m['pct'])))
+        samples.append(dict(value=str(number(m['n'])),raw=v,row=i,column=col))
+    if len(units)!=1:raise Clarify('指定范围内单位不一致。')
+    u,pct=units.pop()
+    return dict(operation=operation(text),samples=samples,excluded=[],unit=u,percent=pct,
+                source=f['name'],sha=f['sha'],column=col,rows=[first,last])

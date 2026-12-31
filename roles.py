@@ -6,11 +6,13 @@ from calendar_tool import preview
 def plan(text):
     rules=[(2,'资料|来源|出处|research|source|文献'),(4,'预算|excel|统计|数据|收支|收入|budget|xlsx|中位数|平均值|平均数|极差|增长率|百分点'),
            (1,'周次|软件|源码|课表|代码|应用|开发|filter'),(5,'汇报|ppt|幻灯|slides?|演示'),(3,'提醒|日程|待办|schedule')]
+    from quantities import operation
     roles=[i for i,r in rules if re.search(r,text,re.I)]
+    if operation(text) and 4 not in roles:roles.append(4)
     if re.search('不要.*(日历|提醒|日程)',text) and 3 in roles:roles.remove(3)
     actions=[step(i,deps=[roles.index(4)] if i==5 and 4 in roles else []) for i in roles]
     if re.search('讲稿|word|script',text,re.I):actions.append(step(0,'英文讲稿',[i for i,x in enumerate(actions) if x['who'] in (2,4)]))
-    if len(actions)>1 or re.search('复核|审查|review',text,re.I):actions.append(step(6,deps=range(len(actions))))
+    if len(actions)>1 or re.search('复核|审查|review|Echo.{0,5}检查',text,re.I):actions.append(step(6,deps=range(len(actions))))
     return actions
 
 def assignment(j):
@@ -56,8 +58,8 @@ if(typeof document !== 'undefined'){
             'README.md':'Open index.html locally. Change Week with the arrow keys. Exact duplicate rows are removed. Run node test.cjs in an isolated environment.'},f'{len(rows)} 条课程，去除 {n} 条重复。分周条数 {counts}。第 {empty} 周无结果。'
 
 def slide_count(text):
-    m=re.search(r'(\d+)\s*(?:页|slides?)',text,re.I)
-    n=int(m[1]) if m else 5
+    from quantities import count
+    n=count(text.splitlines()[0],'页|slides?',5)
     if not 3<=n<=12:raise ValueError('支持 3 到 12 页')
     return n
 
@@ -82,17 +84,41 @@ def audit(j):
         for i,line in enumerate(draft['text'].splitlines(),1):
             loc=f"{draft['name']} L{i} · {line[:150]}"
             def issue(reason):
-                issues.append(dict(location=loc,reason=reason,owner='作者',status='待改'))
+                issues.append(dict(location=loc,reason=reason,owner='作者',status='待改',
+                    draft=draft.get('sha'),references=[f.get('sha') for f in refs],
+                    impact='可能改变结论或误导读者，修订后需重新核实'))
             if b:
+                for unit in re.findall(r'\b([A-Z]{2,3})(?=\s*\d)',line):
+                    if unit not in (b['unit'],'MYR' if b['unit']=='RM' else b['unit']):issue(f"币种冲突，应使用 {b['unit']}，见 {b['name']} 表头")
+                for citation in re.findall(r'\[(\d+)\]',line):
+                    if 1<=int(citation)<=len(refs) and re.search(r'\d{2,}',line):
+                        src=refs[int(citation)-1]
+                        if src['name']!=b['name'] and not all(v in src['text'] for v in re.findall(r'\d{3,}',line.replace(',',''))):
+                            issue('引文未支持数字，请核对 '+b['name'])
                 for raw in re.findall(re.escape(b['unit'])+r'\s*([+-]?\d[\d,]*(?:\.\d+)?)',line,re.I):
                     v=number(raw.rstrip(','))
                     if re.search('total|quarter|季度|合计',line,re.I):
                         a,c=b['a'],b['b']
                         expected=c if re.search('expense|支出',line,re.I) else a if re.search('income|收入',line,re.I) else a-c
                         if v!=expected:issue(f"总额应为 {b['unit']}{money(expected)}，见 {b['name']} 第 2–{len(b['rows'])+1} 行")
-                        else:checked.append(loc+' · 合计一致')
-                    elif not any(v in (x,y,x-y) for _,x,y in b['rows']):issue('月数据未匹配，请检查 '+b['name'])
+                        else:checked.append('通过 · '+loc+' · 合计一致')
+                    else:
+                        import calendar
+                        candidates=[(k,m,x,z) for k,(m,x,z) in enumerate(b['rows'],2)
+                                    if m in line or re.search(r'\b'+calendar.month_name[int(m[-2:])]+r'\b',line,re.I)]
+                        if len(candidates)==1:
+                            k,month,x,z=candidates[0]
+                            field=1 if re.search('income|收入',line,re.I) else 2 if re.search('expense|支出',line,re.I) else 3 if re.search('balance|结余',line,re.I) else None
+                            if field:
+                                value={1:x,2:z,3:x-z}[field]
+                                cell=(b['loc'][field]+str(k) if field<3 else b['loc'][1]+str(k)+'−'+b['loc'][2]+str(k))
+                                proof=f"{month} 月度 {b['unit']}{money(value)}，见 {b['name']} {cell}"
+                                if v!=value:issue('月数据有误，请改为 '+proof)
+                                else:checked.append('通过 · 月金额 · '+proof)
+                        elif not any(v in (x,y,x-y) for _,x,y in b['rows']):issue('月数据未匹配，请检查 '+b['name'])
                 if re.search(r'annual|yearly|per year|年度|每年',line,re.I):issue('年度单位错误，来源 '+b['name']+' 的 month 列为每月，请改成月度。')
+                if re.search('储蓄率|savings rate',line,re.I) and '百分点' in line and not re.search('变化|升|下降|change',line,re.I):
+                    issue('百分点是比率之差，单个储蓄率应以百分比表示。')
                 for pct in re.findall(r'\d+(?:\.\d+)?%',line):
                     if pct not in [rate(x,y) for _,x,y in b['rows']]+[rate(b['a'],b['b'])]:issue('比率不符，请按同期结余 / 收入计算')
             if re.search(r'\bbecause\b|\bcaused\b|due to|因为|导致|由于',line,re.I) and not any(line in f['text'] for f in refs):
@@ -100,8 +126,8 @@ def audit(j):
             for citation in re.findall(r'\[(\d+)\]',line):
                 if not 1<=int(citation)<=len(refs):issue('引文无对应来源，请补充正文和位置。')
     j['issues']=issues
-    j['status']='partial'
-    return '\n'.join([f"{x['status']} · {x['location']}\n{x['reason']}" for x in issues]+checked+['其余语义证据不足，需人工核对。'])
+    j['status']='partial' if issues or not checked else 'done'
+    return '\n'.join([f"{x['status']} · {x['location']}\n{x['reason']} · {x['impact']}" for x in issues]+checked+['其余语义证据不足，需人工核对。'])
 
 def run(q,j,s):
     text,files,who=j['text'],j['sources'],s['who']
@@ -113,6 +139,14 @@ def run(q,j,s):
     if who==3:return preview(q,j)
     if who==4:
         from workers import calculate
-        return ledger(files)['summary'] if data_files(files) else calculate(text)
+        if s.get('selection'):
+            from sources import select_values
+            from quantities import compute
+            d=s['calculation']=select_values(files,text)
+            return compute(d)+f"\n{d['source']} · {d['column']} 列，行 {d['rows']}（含表头）"
+        if data_files(files):return ledger(files)['summary']
+        from quantities import parse,compute
+        s['calculation']=parse(text)
+        return compute(s['calculation'])
     if who==5:return outline(j)
     return audit(j)

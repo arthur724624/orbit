@@ -28,27 +28,43 @@ const Workspace={
  },
  detail(j){
     let html=j.error?'<p class="danger">'+esc(j.error)+'</p>':'';
-    if(j.files.length)html+='<h3>成果文件</h3>'+j.files.map(f=>'<button class="entry" data-op="download" data-file="'+f.id+'" '+(f.stale?'disabled':'')+'>'+ic('save')+'<span class="info">'+esc(f.name)+'<small>'+Team[f.who].name+' · v'+f.version+' · '+f.size+' B · '+(f.stale?'已失效':f.old?'历史版本':'已回读')+'</small></span></button>').join('');
+    const a=j.acceptance,c=j.contract,s=j.steps[j.index];
+    if(j.revoked)html+='<p class="danger">已撤权，附件和交付记录已清除。</p>';
+    if(s&&['running','review'].includes(j.status))html+='<p class="light">'+Team[s.who].name+' · '+esc(s.stage)+' · <span data-elapsed="'+s.start+'">0</span> 秒</p>';
+    if(j.question)html+='<p class="light">等待补充 · '+esc(j.question)+'</p>';
+    if(a){
+      const state=a.conflict?'内容有冲突 · 需核对':a.reviewed?'指定范围已复核':'内容待人工确认';
+      html+='<div class="box txt">'+(a.finished?'步骤已结束':'步骤未全部完成')+' · '+esc(state);
+      if(c?.expected.length)html+='<br>'+esc(a.missing.length?'缺少交付 · '+a.missing.join('、'):'文件已回读 · '+c.expected.length+' 项');
+      html+='</div>';
+    }
+    if(j.files.length)html+='<h3>成果文件</h3>'+j.files.map(f=>'<button class="entry" data-op="download" data-file="'+f.id+'" '+(f.stale?'disabled':'')+'>'+ic('save')+'<span class="info">'+esc(f.name)+'<small>'+Team[f.who].name+' · v'+f.version+' · '+f.size+' B · '+(['weekly','python'].includes(f.kind)?'仅静态检查，未执行 · ':'')+(f.stale?'已失效':f.old?'历史版本':'当前版 · 已回读')+'</small></span></button>').join('');
     if(j.inputs?.length)html+='<details><summary>已选资料 · '+j.inputs.length+'</summary>'+j.inputs.map(f=>'<p>'+esc(f.name+' · '+f.scope)+'</p>').join('')+'<button class="secondary danger" data-op="revoke">撤权并清除本任务成果</button></details>';
     if(j.event&&j.status==='waiting')html+='<button class="primary" data-op="confirm">确认本地待办</button>';
-    if(j.confirmed)html+='<p class="light">已确认本地待办 · 未同步外部日历</p>';
-    const controls={running:['pause','cancel'],queued:['pause','cancel'],review:['pause','cancel'],paused:['resume','cancel'],failed:['resume'],waiting:['cancel']};
+    if(j.confirmed)html+='<p class="light">已确认本地待办 · 未设置后台通知或外部日历同步</p>';
+    const controls={running:['pause','cancel'],queued:['pause','cancel'],review:['pause','cancel'],paused:['resume','cancel'],failed:['resume'],waiting:['cancel'],partial:(j.index<j.steps.length||j.deferred!=null)?['resume']:[]};
     const labels={pause:'暂停',cancel:'取消任务',resume:'继续 / 重试'};
     html+='<div class="flow">'+(controls[j.status]||[]).map(k=>'<button class="secondary" data-op="'+k+'">'+labels[k]+'</button>').join('')+'</div>';
-    if(j.status==='waiting'&&!j.event&&j.index<j.steps.length)html+='<p class="danger">'+esc(j.steps[j.index-1].out)+'</p>';
+    if(!j.question&&j.status==='waiting'&&!j.event&&j.index>0&&j.index<j.steps.length)html+='<p class="danger">'+esc(j.steps[j.index-1].out)+'</p>';
     if(j.steps.at(-1)?.out)html+='<h3>'+(j.steps.at(-1).source==='本机 AI'?'模型输出 · 请核实':'执行结果')+'</h3><div class="box txt">'+esc(j.steps.at(-1).out)+'</div>';
+    for(const step of j.steps){
+      const d=step.calculation;
+      if(d)html+='<details class="numbers"><summary>工具复算 · '+esc(d.operation)+' · '+d.samples.length+' 项</summary><p>'+esc(d.samples.map(x=>x.raw).join('、'))+'</p><p>'+esc(d.excluded.map(x=>x.raw+'（'+x.reason+'）').join('、'))+'</p></details>';
+      if(step.conflict)html+='<p class="danger">'+esc(step.conflict)+'</p>';
+    }
+    if(c)html+='<details><summary>任务要求 · v'+c.version+'</summary><p>'+esc(c.goal)+'</p><p>'+esc(c.success)+'</p></details>';
     html+='<h3>工作记录 · v'+j.version+'</h3>';
     if(j.status==='paused'){
       html+='<h3>编辑分工</h3>'+j.steps.map((s,i)=>i<j.index?'':'<div class="row">'+esc(s.stage)+'<span>'+Team[s.who].name+'</span>'+((s.stage==='模型撰写'||s.stage==='英文讲稿')?'<select aria-label="改派负责人" data-index="'+i+'">'+Team.filter(t=>s.stage==='模型撰写'||[0,5].includes(t.id)).map(t=>'<option value="'+t.id+'" '+(s.who===t.id?'selected':'')+'>'+t.name+'</option>').join('')+'</select>':'')+'</div>').join('')
     }
-    if(['done','partial','paused','failed'].includes(j.status)){
+    if(['done','partial','paused','failed','waiting'].includes(j.status)){
       html+='<label>追加约束或修改任务<input id="revision" class="field" maxlength="1000" placeholder="只改讲稿为 4 分钟"></label><button class="secondary" data-op="revise">生成新版本</button>';
     }
     if(j.history.length>1){
       html+='<details><summary>交接记录 · '+j.history.length+'</summary>'+j.history.map(s=>'<p><b>'+Team[s.who].name+' · v'+s.input+'</b> '+esc(s.stage)+' · '+esc(s.provider)+'<br>'+esc((s.error||s.out||'').slice(0,200))+'</p>').join('')+'</details>';
     }
     const fmt=t=>t?new Date(t).toLocaleTimeString():'…';
-    return html+j.steps.map((s,i)=>'<details data-n="'+i+'"><summary>'+Team[s.who].name+' · '+esc(s.stage)+'<small>'+(s.out?'完成':i===j.index?statusNames[j.status]:'等待')+'</small></summary><p>'+esc('依赖步骤 '+(s.deps.map(v=>v+1).join(', ')||'无')+'\n')+esc(s.source?s.source+(s.source==='本机 AI'?'（内容未独立核实）':'')+' / '+s.provider+' · 输入 v'+s.input+' · 第 '+s.attempt+' 次\n'+'排队 '+s.queuedMs+' ms · '+fmt(s.start)+' – '+fmt(s.end)+(s.end?' · '+(s.end-s.start)+' ms':''):'尚未执行')+'</p>'+AIControl.trace(s)+'<p>'+esc(s.error||s.out||'')+(s.unread?' · 未读 '+s.unread+' 字符':'')+'</p></details>').join('')+'<button class="secondary" data-act="again">编辑并重做</button>';
+    return html+j.steps.map((s,i)=>'<details data-n="'+i+'"><summary>'+Team[s.who].name+' · '+esc(s.stage)+'<small>'+(s.error?'失败':s.conflict?'有冲突':s.out?'完成':i===j.index?statusNames[j.status]:'等待')+'</small></summary><p>'+esc('依赖步骤 '+(s.deps.map(v=>v+1).join(', ')||'无')+'\n')+esc(s.source?s.source+(s.source==='本机 AI'?'（模型草稿，内容未独立核实）':'')+' / '+s.provider+' · 输入 v'+s.input+' · 第 '+s.attempt+' 次\n'+'排队 '+s.queuedMs+' ms · '+fmt(s.start)+' – '+fmt(s.end)+(s.end?' · '+(s.end-s.start)+' ms':''):'尚未执行')+'</p>'+AIControl.trace(s)+'<p>'+esc(s.error||s.out||'')+(s.unread?' · 未读 '+s.unread+' 字符':'')+'</p></details>').join('')+'<button class="secondary" data-act="again">编辑并重做</button>';
  },
  legacy(){try{return JSON.parse(localStorage.getItem('orbit.standalone.v1.jobs')||'[]')}catch{return []}},
  settings(){
@@ -70,7 +86,7 @@ const Workspace={
    if(action==='switch'){
      if(Engine.running||this.sending)throw Error('请先等待分派完成或取消浏览器演示');
      const project=$('#project').value.trim();if(!/^[\p{L}\p{N} _-]{1,48}$/u.test(project))throw Error('请检查项目名称');
-     this.saveDraft();this.clearFiles();p.value='';this.project=project;this.restore();this.memory={};this.events=[];this.version=0;save('project',project);activeProject=project;Engine.jobs=load('jobs',[]);lastActive='';openTab('home');refresh();await this.sync();notify('项目 · '+project);return
+     this.saveDraft();this.clearFiles();this.requestId=null;p.value='';this.project=project;this.restore();this.memory={};this.events=[];this.version=0;save('project',project);activeProject=project;Engine.jobs=load('jobs',[]);lastActive='';openTab('home');refresh();await this.sync();notify('项目 · '+project);return
    }
    if(action==='remember'||action==='forget'){
      await this.api('memory',{who:+$('#prefWho').value,value:action==='forget'?'':$('#preference').value});await this.sync();renderPanel();notify('已更新');return
@@ -129,3 +145,8 @@ const Workspace={
    pull();
  }
 };
+
+setInterval(()=>{
+ const timer=document.querySelector('[data-elapsed]');
+ if(timer&&Number(timer.dataset.elapsed))timer.textContent=Math.max(0,Math.floor((Date.now()-Number(timer.dataset.elapsed))/1000));
+},1000);

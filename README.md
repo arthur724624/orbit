@@ -1,4 +1,4 @@
-﻿# ORBIT AI Office · v1.0-rc2
+﻿# ORBIT AI Office · v1.0-rc4
 
 独立的 Windows 本机三维办公室。提供明显区分的演示、真实工具与本地模型入口。候选版尚未通过全部真实模型验收。
 
@@ -8,6 +8,7 @@
 
 | 文件 | 用途 |
 | --- | --- |
+| contracts.py、quantities.py | 任务交付、数字归属、单位、澄清与复核 |
 | office.py | 仅本地 HTTP 服务、静态白名单与 Ollama 适配 |
 | ai_install.py、local_ai.py、inference.py | 固定摘要安装、进程隔离、内存调度与真实生成指标 |
 | structured.py、assist.py | 角色输出结构、AI 幻灯片与源码 ZIP 静态检查 |

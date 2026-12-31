@@ -1,5 +1,6 @@
 @echo off
 setlocal
+echo ORBIT AI Office v1.0-rc4
 cd /d "%~dp0"
 if not exist ".orbit-ai\ollama-0.40.26\ollama.exe" echo Optional local AI: run Install-AI.cmd to install the private environment.
 if exist ".venv\Scripts\python.exe" (

@@ -11,15 +11,19 @@ def identify(steps):
         s.setdefault('id',secrets.token_hex(12))
     return steps
 
+import contracts
 def schedule(j):
+    return contracts.annotate(j,contracts.job_plan(j,legacy_schedule))
+
+def legacy_schedule(j):
     target=j['target']
     if target>=0:
         if j['model']:
-            from workers import statistic
+            from quantities import operation
             items=[step(target,'模型撰写')]
             text=j['text']
             # Only explicit, deterministic operations can follow model text.
-            if target==4 and (data_files(j['sources']) or statistic(text) or re.search('收入|income',text,re.I) and re.search('支出|开支|expenses?',text,re.I)):
+            if target==4 and (data_files(j['sources']) or operation(text) or re.search('收入|income',text,re.I) and re.search('支出|开支|expenses?',text,re.I)):
                 items.append(step(4,deps=[0]))
             if target==3 and re.search('开始.*结束|起止时间|禁止写入|只预览',text) and not re.search('修改待办|取消待办',text):
                 items.append(step(3,'时段复算',[0]))
@@ -42,7 +46,7 @@ def schedule(j):
     if not actions:
         return [step(0,'模型撰写' if j['model'] else '分工表')]
     if len(actions)==1:
-        return schedule(dict(j,target=actions[0]['who'])) if j['model'] else actions
+        return legacy_schedule(dict(j,target=actions[0]['who'])) if j['model'] else actions
     if j['model'] and not j['sources']:
         return [step(role,'模型撰写',range(i)) for i,role in enumerate([0]+[s['who'] for s in actions]+[0])]
     if any(s['who']==3 for s in actions):
@@ -75,9 +79,32 @@ def current_files(j):
 def revise(j,d):
     change=d['text'].strip()
     if not change or len(change)>1000 or len(j['text']+change)>3590:raise ValueError('请简述变更，任务总长度限 3600 字')
-    j['text']+='\n'+change
+    missing=j.get('status')=='waiting' and '缺 1 项' in j.get('question','')
+    extra=re.fullmatch(r'(?:补充|再加|还缺)?(?:第[一二三四五六七八九十\d]+个数)?(?:是|为|[:：])?\s*([+-]?\d+(?:\.\d+)?%?)',change)
+    j['text']+=('、'+extra[1]) if missing and extra else '\n'+change
     files=current_files(j)
-    if 'speech' in files and re.search('只改讲稿|只重做讲稿|其他不变',change) and re.search(r'\d+\s*分钟',change):
+    j.pop('question',None)
+    j.pop('deferred',None)
+    if j.get('status')=='waiting' and len(j['sources'])>1:
+        select=re.search(r'第([一二三四五六七八\d]+)份',change)
+        if select:
+            index=contracts.cn(select[1])-1
+            if not 0<=index<len(j['sources']):raise ValueError('请核对资料序号')
+            j['sources']=[j['sources'][index]]
+            j['inputs']=[j['inputs'][index]]
+    if j.get('event') and re.search('改到|改为|改成',change):
+        j['pending_base']=j['event']
+        j['edit_text']=change
+        steps=[step(3)]
+        obsolete=set()
+    elif 'slides' in files and re.search(r'第[一二三四五六七八九十\d]+页',change):
+        index=contracts.cn(re.search(r'第([一二三四五六七八九十\d]+)页',change)[1])
+        if not 1<=index<=slide_count(j['text'].splitlines()[0]):raise ValueError('页码超出原稿')
+        if not re.search('标题改为|标题改成|正文改为|内容改为|改成|改为',change):
+            raise ValueError('请明确要改的标题或正文，例如「第3页标题改为 …」')
+        steps=[dict(step(5,'单页修订'),base=files['slides']['id'],page=index,change=change)]
+        obsolete={'slides'}
+    elif 'speech' in files and re.search('只改讲稿|只重做讲稿|其他不变|其他都别动|其他照旧',change) and re.search(r'[一二三四五六七八\d]+\s*分钟',change):
         steps=[step(0,'英文讲稿'),step(6,'固定版本复核',[0]),step(0,'汇总交付',[1])]
         obsolete={'speech','review'}
     else:
@@ -107,7 +134,12 @@ def revise(j,d):
         if f['kind'] in obsolete:f['old']=True
     j.pop('event',None)
     j.pop('confirmed',None)
+    j.pop('acceptance',None)
     j.update(version=j['version']+1,index=0,steps=identify(steps),repairs=0,status='queued',error='',issues=[])
+
+    contracts.annotate(j,j['steps'])
+    for k in current_files(j):
+        if k not in j['contract']['expected']:j['contract']['expected'].append(k)
 
 def review(q,j):
     from pptx import Presentation
@@ -149,6 +181,10 @@ def review(q,j):
                     vals=next(x.chart.series[0].values for slide in deck.slides for x in slide.shapes if x.has_chart)
                     artifacts.require([money(D(str(v))) for v in vals]==[money(a-z) for _,a,z in b['rows']],'图表数值')
                 note=f'{len(deck.slides)} 页，来源、备注'+('、单位及图表值' if b else '')
+            elif kind in ('slides','python'):
+                from assist import check
+                check(kind,raw,j)
+                note='回读演示或 Python 结构，未执行源码'
             elif kind=='weekly':
                 with ZipFile(io.BytesIO(raw)) as z:artifacts.require('test.cjs' in z.namelist(),'缺少测试')
                 note='ZIP 结构及测试文件，未执行生成代码'
@@ -159,6 +195,7 @@ def review(q,j):
         except Exception as err:
             bad.append(dict(owner=f['who'],location=loc,reason=str(err) or type(err).__name__,status='待改',kind=kind))
             report.append('待改 · '+loc+' · '+bad[-1]['reason']+' · 请负责人从原始资料重建')
+    j.setdefault('repairsLog',[]).append(dict(version=j['version'],round=j.get('repairs',0),issues=copy.deepcopy(bad)))
     j['issues']=bad
     if bad:
         if j.get('repairs',0)>=2:
@@ -178,12 +215,37 @@ def review(q,j):
     return '\n\n'.join(report)
 
 def run(q,j,s):
-    if any(i>=j['index'] or not j['steps'][i].get('out') for i in s['deps']):raise ValueError('依赖步骤尚未交付')
+    if any(i>=j['index'] or (not j['steps'][i].get('out') and i!=j.get('deferred')) for i in s['deps']):raise ValueError('依赖步骤尚未交付')
+    stage=s['stage']
+    if stage=='等待补充':
+        j['status']='waiting'
+        return j['question']
+    if stage=='仅文字':
+        if '规划' in j['text']:return '仅规划，尚未执行。\n'+describe(j)
+        raise ValueError('当前工具仅支持确定性操作，请启用本机 AI 后重新分派文字任务。')
+    if stage=='需要模型':raise ValueError('这项创作需要本机 AI，请在设置中选择模型后重新分派。')
+    if stage=='任务范围':return describe(j)
+    if stage=='独立复算':return contracts.independent(j)
+    if stage=='核算汇总':
+        return ('模型草稿有冲突。' if any(t.get('conflict') for t in j['steps']) else '')+'Echo 已复核\n'+j['steps'][s['deps'][-1]]['out']
+    if stage=='依赖排序':
+        result=contracts.dependencies(j['text'])
+        if result.startswith('依赖循环'):j.update(status='waiting',question=result)
+        return result
+    if stage=='文件核验':
+        import assist
+        for f in current_files(j).values():
+            raw=(q.root/j['id']/f['name']).read_bytes()
+            artifacts.require(hashlib.sha256(raw).hexdigest()==f['sha'],'文件摘要变化')
+            assist.check(f['kind'],raw,j)
+        return '已回读当前文件，核对格式与内容结构。生成程序未执行。'
+    if stage=='单页修订':
+        return '按原版修订单页'
     if s['stage']=='原始数据复算':
         return ledger(j['sources'])['summary']
     if s['stage']=='时段复算':
         from calendar_tool import interval
-        return interval(j['text'],q.clock)
+        return interval(j['text'],j.get('clock',q.clock))
     if s['stage']=='英文讲稿':return '按目标时长生成'
     if s['stage']=='任务分工':return describe(j)
     if s['stage']=='固定版本复核':return review(q,j)

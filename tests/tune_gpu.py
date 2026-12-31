@@ -7,7 +7,7 @@ from local_ai import SERVICE, BIG, resources
 import inference
 
 def main():
-    folder=ROOT/'docs/evidence/rc2'/str(time.time_ns()//1000000)
+    folder=ROOT/'docs/evidence/rc4'/str(time.time_ns()//1000000)
     folder.mkdir(exist_ok=True,parents=True)
     print(folder,flush=True)
     with SERVICE:

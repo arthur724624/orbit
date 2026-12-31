@@ -59,6 +59,13 @@ def check_book(raw,b):
     v=load_workbook(BytesIO(raw),data_only=True).active
     require(len(s._charts)==1,'Excel 图表')
     last=len(b['rows'])+2
+    series=s._charts[0].series
+    require(len(series)==1,'Excel 系列数量')
+    line=series[0]
+    cat=line.cat.strRef or line.cat.numRef
+    def address(col):
+        return f'Budget!${col}$2'+(f':${col}${last-1}' if last>3 else '')
+    require(cat.f.replace("'",'')==address('A') and line.val.numRef.f.replace("'",'')==address('D'),'Excel 图表数据范围')
     for r,(label,x,y) in enumerate(b['rows']+[('Total',b['a'],b['b'])],2):
         require(s[f'A{r}'].value==label and s[f'D{r}'].value==f'=B{r}-C{r}' and
                 s[f'E{r}'].value==f'=IF(B{r}=0,"Undefined",D{r}/B{r})','公式或月份 '+str(r))
@@ -70,8 +77,8 @@ def check_book(raw,b):
         require(math.isclose(val,float((x-y)/x),abs_tol=1e-10) if x else val=='Undefined',f'E{r}')
 
 def duration(text):
-    m=re.findall(r'(\d+)\s*(?:分钟|min(?:utes?)?)',text,re.I)
-    n=int(m[-1]) if m else 5
+    from quantities import count
+    n=count(text,'分钟|min(?:utes?)?',5)
     if not 1<=n<=8:raise ValueError('英文讲稿目前支持 1–8 分钟')
     return n
 
@@ -159,8 +166,20 @@ def slides(j,b=None,generated=None):
         if n==3:pages=[pages[0],pages[1],pages[3]]
         if n==4:pages=pages[:4]
         for i in range(5,n):
-            m,a,z=rows[(i-5)%len(rows)]
-            pages.insert(-1,(m+'   /   Detail',f'Income {c} {money(a)}    Expenses {c} {money(z)}',f'Balance {c} {money(a-z)}    Savings rate {pct(a,z)}','text'))
+            k=i-5
+            if k<len(rows):
+                m,a,z=rows[k]
+                extra=(m+'   /   Detail',f'Income {c} {money(a)}    Expenses {c} {money(z)}',f'Balance {c} {money(a-z)}    Savings rate {pct(a,z)}','text')
+            else:
+                sections=[
+                    ('Total income','Sum of monthly income',f'{c} {money(x)} across {len(rows)} months.'),
+                    ('Total expenses','Sum of monthly expenses',f'{c} {money(y)} across {len(rows)} months.'),
+                    ('Average income','Total income divided by months',f'{c} {money(x/len(rows))} per month.'),
+                    ('Average expenses','Total expenses divided by months',f'{c} {money(y/len(rows))} per month.'),
+                    ('Average balance','Total balance divided by months',f'{c} {money((x-y)/len(rows))} per month.'),
+                    ('Check the denominator','When income is zero','A savings rate requires a nonzero income.')]
+                extra=(*sections[k-len(rows)],'text')
+            pages.insert(-1,extra)
     else:
         f=next(f for f in j['sources'] if not f.get('draft'))
         source=f['name']
@@ -171,7 +190,10 @@ def slides(j,b=None,generated=None):
         count=0
         for i,c in enumerate(value):
             count+=2 if ord(c)>255 else 1
-            if count>limit:return value[:i]+'…'
+            if count>limit:
+                # Do not split a figure, decimal or date at the visible boundary.
+                prefix=re.sub(r'(?:RM|USD|MYR)?\s*[+-]?\d[\d.,:/-]*$','',value[:i]) if c.isdigit() or c in '.,%' else value[:i]
+                return prefix.rstrip()+'…'
         return value
     for i,(title,sub,body,kind) in enumerate(pages):
         slide=deck.slides.add_slide(deck.slide_layouts[6])
@@ -193,7 +215,12 @@ def slides(j,b=None,generated=None):
             para.font.color.rgb=RGBColor.from_string(color)
         box(.65,.33,9,.4,'ORBIT    /    CLASSROOM BRIEFING',14,accent,True)
         box(11.26,.33,1.6,.4,f'{i+1:02}   /   {n:02}',14,accent,True)
-        box(.62,1.35 if not i else .84,12,1.2,fit(title,30),46 if not i else 38,fg,True)
+        width=sum(2 if ord(ch)>255 else 1 for ch in title)
+        title_size=(46 if not i else 38) if width<=30 else 34 if width<=42 else 26 if width<=82 else 23
+        visible=fit(title,98)
+        if visible!=title and re.search(r'\d',title[len(visible)-1:]):
+            raise ValueError('标题关键数字超出版面，请先缩短标题')
+        box(.62,1.35 if not i else .84,12,1.2,visible,title_size,fg,True)
         box(.65,2.75 if not i else 2,12,.6,fit(sub,65),21,accent)
         if kind=='chart':
             data=CategoryChartData()
@@ -224,7 +251,11 @@ def slides(j,b=None,generated=None):
                     box(.67+2.4*k,2.87+line*min(.78,3.55/len(fields)),2.4,min(.68,3.55/len(fields)),
                         value,14 if len(fields)>6 else 18,accent if not line or k==4 else fg,True)
         else:
-            box(.62,3.52,11.9,2.45,fit(body,124),36 if kind in ('stat','title') and len(body)<43 else 25,fg,True)
+            width=sum(2 if ord(ch)>255 else 1 for ch in body)
+            visible=fit(body,210)
+            if visible!=body and re.search(r'\d',body[len(visible)-1:]):
+                raise ValueError('正文关键数字超出版面，请先缩短正文')
+            box(.62,3.52,11.9,2.45,visible,36 if kind in ('stat','title') and width<43 else 25 if width<=124 else 19,fg,True)
         box(.65,6.75,12,.43,'Source   /   '+fit(source,88),14,accent if not i else muted)
         note=title+'\n'+sub+'\n'+body+'\n'+source
         if b:
@@ -257,9 +288,13 @@ def calendar(event):
     return raw
 
 def deliver(j,s,out):
+    if s['stage']=='单页修订':
+        return out,[('slides.pptx',s.pop('_bytes'))]
+    if s['stage'] in ('仅文字','任务范围','独立复算','核算汇总','依赖排序','文件核验','等待补充','时段复算'):return out,[]
     if s.get('format'):
-        from assist import render
+        from assist import render,check
         item=render(j,s['format'],out.split('\n依据：')[0].split('\n缺口：')[0])
+        check(s['format'],item[1],j)
         return out+('\n源码仅静态检查，未执行。' if s['format']=='python' else ''),[item]
     if s['stage'] in ('模型撰写','原始数据复算') or j['status']=='waiting':return out,[]
     files=j['sources']
@@ -272,7 +307,7 @@ def deliver(j,s,out):
         with zipfile.ZipFile(BytesIO(buf.getvalue())) as z:
             require(all(z.read(n).decode()==v for n,v in project.items()),'源码不完整')
         return note+' 静态检查通过，未在宿主机执行。',[('weekly.zip',buf.getvalue())]
-    if who==4 and data_files(files):return out,[('budget.xlsx',workbook(ledger(files)))]
+    if who==4 and not s.get('selection') and data_files(files):return out,[('budget.xlsx',workbook(ledger(files)))]
     if s['stage']=='汇总交付':return out,[]
     if who==5 and s['stage']!='英文讲稿':return out,[('briefing.pptx',slides(j,ledger(files) if data_files(files) else None))]
     if s['stage']=='英文讲稿':

@@ -114,6 +114,9 @@ def infer(data,call=None):
         start_switch=time.monotonic()
         release_before_switch(model)
         switch_ms=round(1000*(time.monotonic()-start_switch))
+    if data.get('exact'):
+        # Literal extraction needs neither sampling diversity nor repetition penalties.
+        payload['options'].update(temperature=0,presence_penalty=0,repeat_penalty=1)
     if model==BIG:
         hw=SERVICE.hardware(refresh=SERVICE.last_model!=model)
         # Leave room for the vision adapter, the driver and the foreground browser.

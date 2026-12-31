@@ -51,7 +51,7 @@ function openTab(next,id){
  if(next==='detail')jobId=id;
  const home=tab==='home';
  document.body.className=home?'':sel>=0?'focus':'drawer';
- $('#shield').hidden=home;$('#panel').hidden=home;
+ $('#shield').hidden=home;$('#panel').hidden=home;if(home)requestAnimationFrame(autosize);
  document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===({detail:'jobs',member:'team'}[tab]||tab)));
  scene.look(sel);contents.scrollTop=0;contents.innerHTML='';
  if(!home)renderPanel();
@@ -63,7 +63,7 @@ $('#fit').onclick=()=>openTab('home');
 $('#zoomIn').onclick=()=>scene.enlarge(1.19);$('#zoomOut').onclick=()=>scene.enlarge(1/1.19);
 $('#config').onclick=$('#mode').onclick=()=>openTab(tab==='settings'?'home':'settings');
 document.onkeydown=e=>{if(e.key==='Escape'){if(!$('#pickmenu').hidden)pick(false);else openTab('home')}};
-function autosize(){p.style.height='auto';p.style.height=Math.min(p.scrollHeight,120)+'px'}
+function autosize(){p.style.height='auto';if(p.scrollHeight)p.style.height=Math.min(p.scrollHeight,120)+'px'}
 p.oninput=()=>{autosize();Workspace.requestId=null;Workspace.saveDraft()};p.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$('#command').requestSubmit()}};
 $('#command').onsubmit=e=>{
  e.preventDefault();if(!p.value.trim()){sampleTask(target);return}
@@ -74,7 +74,11 @@ $('#command').onsubmit=e=>{
 function sampleTask(i){openTab('home');choose(i);p.value=examples[Math.max(i,0)];autosize();p.focus();p.select();notify('已填入示例，可编辑后再分派')}
 function status(t){
  const running=Workspace.active();
- if(current()===t.id)return running.status==='review'?'复核中':running.steps[running.index].stage==='任务分工'?'分工中':'工作中';
+ if(current()===t.id){
+   const step=running.steps[running.index];
+   if(running.repairs&&running.status!=='review')return '返工中';
+   return running.status==='review'?'复核中':({'十进制计算':'计算中','时段复算':'计算中','日程预览':'预览中','模型撰写':'撰写中','英文讲稿':'撰写中','任务分工':'分工中','证据检索':'检索中'})[step.stage]||'工作中'
+ }
  if(running?.steps.some(s=>s.who===t.id))return '协作中';
  const j=Engine.jobs.find(x=>x.steps.some(s=>s.who===t.id));
  if(!j)return '待命';
@@ -95,7 +99,12 @@ function renderPanel(){
  }else if(tab==='member'){
     let t=Team[sel];title='成员工位';
     const related=Engine.jobs.filter(j=>j.steps.some(s=>s.who===sel));
+    const deliveries=related.flatMap(j=>(j.files||[]).filter(f=>f.who===sel&&!f.stale&&!f.old).map(f=>({j,f})));
+    const inQueue=related.filter(j=>j.status==='queued'&&j.steps.slice(j.index).some(s=>s.who===sel)).length;
     html='<div class="hero">'+avatar(t)+'<div><strong>'+t.name+'</strong><div class="minor">'+t.role+'</div></div><span class="pill" style="margin-left:auto">'+status(t)+'</span></div><p>'+t.bio+'</p>'+(localHost?'<p class="light">工具 · '+esc(Workspace.tools[sel]||'载入中')+'</p>':'')+'<button class="primary wide" data-assign="'+sel+'">'+ic('send')+'分派给 '+t.name+'</button><div class="row"><button class="secondary" data-user="'+((sel+6)%7)+'">'+ic('left')+'上个工位</button><button class="secondary" data-act="team">团队</button><button class="secondary" data-user="'+((sel+1)%7)+'">下个工位'+ic('right')+'</button></div><h3>最近任务</h3>'+(related.slice(0,4).map(card).join('')||'<p>该成员还没有接到任务。</p><button class="entry" data-example="'+sel+'" style="margin-top:12px">'+ic('spark')+'<span class="info" style="font-size:14px">'+examples[sel]+'</span></button>')
+    if(inQueue||deliveries.length){
+      html+='<h3>排队 '+inQueue+' · 当前版文件 '+deliveries.length+'</h3>'+deliveries.slice(0,5).map(({j,f})=>'<button class="entry" data-job="'+j.id+'">'+ic('save')+'<span class="info">'+esc(f.name)+'<small>查看任务并下载 · '+f.size+' B</small></span></button>').join('')
+    }
  }else if(tab==='jobs'){
    title='任务板';
    let jobs=Engine.jobs.filter(j=>filter==='all'||(filter==='active'?['running','queued','paused','waiting','review'].includes(j.status):j.status==='done'));
@@ -124,7 +133,7 @@ function renderPanel(){
    if(localHost)html+=AIControl.panel();
    else html+='<p id="localTip">此预览仅提供演示模式。要接入本地模型，请在电脑上解压独立版并运行 Start-Office.cmd，然后从这里选择已安装的模型。</p>';
    if(localHost)html+=Workspace.settings();
-   html+='<h3>画面</h3><label class="row">显示成员姓名<input type="checkbox" data-pref="names" '+(prefs.names?'checked':'')+'></label><label class="row">角色动作与镜头过渡<input type="checkbox" data-pref="motion" '+(prefs.motion?'checked':'')+'></label><h3>操作</h3><p>拖动画面旋转，滚轮或双指缩放。点击人物或姓名进入工位，点击办公室回到全景。输入框留空时点分派可填入示例。</p><p class="sub" style="margin-top:18px">Orbit v1.0-rc2 · '+scene.renderer+' · 独立运行</p>'
+   html+='<h3>画面</h3><label class="row">显示成员姓名<input type="checkbox" data-pref="names" '+(prefs.names?'checked':'')+'></label><label class="row">角色动作与镜头过渡<input type="checkbox" data-pref="motion" '+(prefs.motion?'checked':'')+'></label><h3>操作</h3><p>拖动画面旋转，滚轮或双指缩放。点击人物或姓名进入工位，点击办公室回到全景。输入框留空时点分派可填入示例。</p><p class="sub" style="margin-top:18px">Orbit v1.0-rc4 · '+scene.renderer+' · 独立运行</p>'
  }
  $('#title').innerHTML=title;contents.innerHTML=html;contents.scrollTop=scroll
 }

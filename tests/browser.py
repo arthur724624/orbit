@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright, expect
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
 sys.path.insert(0,str(ROOT))
-E = ROOT/'docs'/'evidence'/'rc2'/str(time.time_ns()//1000000)
+E = ROOT/'docs'/'evidence'/'rc4'/str(time.time_ns()//1000000)
 E.mkdir(parents=True, exist_ok=True)
 MODE = sys.argv[1] if len(sys.argv)>1 else 'nexus'
 TASK = '收入 RM3200，支出 RM1780，算出结余与储蓄率，并列出过程'
@@ -55,10 +55,10 @@ def main(tmp):
         port=str(sock.getsockname()[1])
     url='http://127.0.0.1:'+port+'/'
     args=[sys._base_executable,'-B',str(ROOT/'office.py'),'--port',port,'--no-browser']
-    if MODE not in ('ai','liveflow'):args.append('--no-ai')
+    if MODE not in ('ai','liveflow','live-tail','rcfiles','utar','grounded'):args.append('--no-ai')
     print('Evidence:',E,flush=True)
     args+=['--data-dir',str(tmp),'--test-clock','2026-12-31T20:00']
-    server=subprocess.Popen(args,cwd=tmp,env={**os.environ,'PYTHONPATH':os.pathsep.join(sys.path)})
+    server=subprocess.Popen(args,cwd=ROOT,env={**os.environ,'PYTHONPATH':os.pathsep.join(sys.path)})
     try:
         for _ in range(350):
             try:
@@ -75,12 +75,15 @@ def main(tmp):
             page.set_default_timeout(8000)
             page.goto(url)
             try:
-                if MODE=='ai':
+                if MODE in ('rcfiles','utar','numbers','grounded'):
+                    import rc_ui
+                    getattr(rc_ui,MODE)(page,assign,tmp,E)
+                elif MODE=='ai':
                     from ai_browser import ai
                     ai(page,assign,tmp,E)
-                elif MODE=='liveflow':
+                elif MODE in ('liveflow','live-tail'):
                     from ai_browser import liveflow
-                    liveflow(page,assign,tmp,E)
+                    liveflow(page,assign,tmp,E,tail=MODE=='live-tail')
                 elif MODE=='legacy':
                     import migration_ui
                     migration_ui.run(page)

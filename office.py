@@ -143,7 +143,7 @@ def main():
     if args.require_ai and (not args.smoke_test or args.no_ai):parser.error("--require-ai needs --smoke-test, without --no-ai")
     if args.diagnose:
         import subprocess, socket, importlib.util, tempfile
-        print("Orbit Office v1.0-rc2 | Python",sys.version.split()[0])
+        print("Orbit Office v1.0-rc4 | Python",sys.version.split()[0])
         missing=[m for m in ("docx","pptx","openpyxl","xlsxwriter","icalendar","pypdf","tzdata","defusedxml") if not importlib.util.find_spec(m)]
         print("Dependencies:",missing or "OK")
         if not args.no_ai:
@@ -193,7 +193,7 @@ def serve(args):
     server.ai_enabled=not args.no_ai and (not args.smoke_test or args.require_ai)
     with server, Queue(args.data_dir,run_model,args.test_clock) as server.queue:
         url = f"http://127.0.0.1:{server.server_port}/"
-        print("Orbit Office v1.0-rc2 |", url, "| Ctrl+C to stop", flush=True)
+        print("Orbit Office v1.0-rc4 |", url, "| Ctrl+C to stop", flush=True)
         if args.smoke_test:
             from threading import Thread
             worker=Thread(target=server.serve_forever,daemon=True)
