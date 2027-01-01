@@ -135,7 +135,11 @@ def run(q,j,s):
     if who==1:
         project,summary=schedule_project(files)
         return summary+'\n'+project['filter.js']
-    if who==2:return evidence(files,text)
+    if who==2:
+        result=evidence(files,text)
+        if '潜在冲突' in result or '证据不足' in result:s['conflict']=result.splitlines()[0]
+        s['references']=[dict(project=j['project'],version=j['version'],name=f['name'],sha=f.get('sha')) for f in files if not f.get('draft')]
+        return result
     if who==3:return preview(q,j)
     if who==4:
         from workers import calculate

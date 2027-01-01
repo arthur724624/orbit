@@ -9,7 +9,7 @@ from runtime import Queue
 from test_runtime import wait
 from test_roles import source
 if __name__=='__main__':
-    dest=ROOT/'docs/evidence/rc4'/('slides'+str(time.time_ns()))
+    dest=ROOT/'docs/evidence/rc6'/('slides'+str(time.time_ns()))
     dest.mkdir()
     print(dest.name,flush=True)
     with tempfile.TemporaryDirectory(dir=ROOT) as tmp,Queue(tmp,None) as q:

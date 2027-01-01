@@ -1,7 +1,7 @@
-param([Parameter(Mandatory=$true)][string]$Batch)
+param([Parameter(Mandatory=$true)][string]$Batch,[ValidateSet('rc4','rc6')][string]$Stage='rc4')
 $ErrorActionPreference='Stop'
 if ($Batch -notmatch '^[A-Za-z0-9-]+$') { throw "Invalid evidence batch" }
-$root=Join-Path (Resolve-Path 'docs/evidence/rc4').Path $Batch
+$root=Join-Path (Resolve-Path "docs/evidence/$Stage").Path $Batch
 $files=Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.pptx'
 if (!$files) { throw "No slides" }
 $app=New-Object -ComObject PowerPoint.Application

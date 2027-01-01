@@ -79,9 +79,17 @@ def current_files(j):
 def revise(j,d):
     change=d['text'].strip()
     if not change or len(change)>1000 or len(j['text']+change)>3590:raise ValueError('请简述变更，任务总长度限 3600 字')
-    missing=j.get('status')=='waiting' and '缺 1 项' in j.get('question','')
-    extra=re.fullmatch(r'(?:补充|再加|还缺)?(?:第[一二三四五六七八九十\d]+个数)?(?:是|为|[:：])?\s*([+-]?\d+(?:\.\d+)?%?)',change)
-    j['text']+=('、'+extra[1]) if missing and extra else '\n'+change
+    from amounts import correction
+    if j.get('awaitPlan'):
+        if change not in ('确认','确认执行','同意执行','批准执行'):raise ValueError('请明确确认执行，或取消并重新发起')
+        j.pop('awaitPlan')
+        j['planApproved']=True
+        updated=j['text']
+    else:updated=correction(j,change) if j['status']=='waiting' else None
+    j.setdefault('original',j['text'])
+    j.setdefault('clarifications',[]).append(dict(version=j['version'],text=j['text'],question=j.get('question',''),
+                                                  detail=j.pop('clarify',{}),answer=change))
+    j['text']=updated if updated is not None else j['text']+'\n'+change
     files=current_files(j)
     j.pop('question',None)
     j.pop('deferred',None)
@@ -97,18 +105,21 @@ def revise(j,d):
         j['edit_text']=change
         steps=[step(3)]
         obsolete=set()
-    elif 'slides' in files and re.search(r'第[一二三四五六七八九十\d]+页',change):
-        index=contracts.cn(re.search(r'第([一二三四五六七八九十\d]+)页',change)[1])
+    elif ('slides' in files or 'briefing' in files) and re.search(r'第\s*[一二三四五六七八九十\d]+\s*页',change):
+        kind='slides' if 'slides' in files else 'briefing'
+        index=contracts.cn(re.search(r'第\s*([一二三四五六七八九十\d]+)\s*页',change)[1])
         if not 1<=index<=slide_count(j['text'].splitlines()[0]):raise ValueError('页码超出原稿')
         if not re.search('标题改为|标题改成|正文改为|内容改为|改成|改为',change):
             raise ValueError('请明确要改的标题或正文，例如「第3页标题改为 …」')
-        steps=[dict(step(5,'单页修订'),base=files['slides']['id'],page=index,change=change)]
-        obsolete={'slides'}
-    elif 'speech' in files and re.search('只改讲稿|只重做讲稿|其他不变|其他都别动|其他照旧',change) and re.search(r'[一二三四五六七八\d]+\s*分钟',change):
+        if kind=='briefing' and not re.search('标题改[为成]',change):raise ValueError('预算演示请指定要修订的标题')
+        steps=[dict(step(5,'单页修订'),base=files[kind]['id'],page=index,change=change,kind=kind)]
+        obsolete={kind}
+        j['reviewExpired']='review' in files
+    elif 'speech' in files and re.search('只改讲稿|只把讲稿|只重做讲稿|其他不变|其他都别动|其他照旧',change) and re.search(r'[一二三四五六七八\d]+\s*分钟',change):
         steps=[step(0,'英文讲稿'),step(6,'固定版本复核',[0]),step(0,'汇总交付',[1])]
         obsolete={'speech','review'}
     else:
-        m=re.search(r'([一二三四五六七八九十]+|\d{1,2})月(?:份)?(?:的)?(支出|收入)\s*(?:改为|改成|调整为)\s*([a-zA-Z]{2,3})?\s*([\d,.+-]+)',change)
+        m=re.search(r'([一二三四五六七八九十]+|\d{1,2})\s*月(?:份)?(?:的)?(支出|收入)\s*(?:从\s*(?:[a-zA-Z]{2,3})?\s*[\d,.+-]+\s*)?(?:改为|改成|调整为|更正为)\s*([a-zA-Z]{2,3})?\s*([\d,.+-]+)',change)
         if m:
             labels='一 二 三 四 五 六 七 八 九 十 十一 十二'.split()
             month=int(m[1]) if m[1].isdigit() else labels.index(m[1])+1
@@ -121,6 +132,10 @@ def revise(j,d):
                 return column_index_from_string(b['loc'][k])-1
             matches=[r for r in rows[1:] if r[col(0)].endswith(f'-{month:02d}')]
             if len(matches)!=1:raise ValueError('找不到唯一月份，请更新源文件后重做')
+            old=re.search(r'从\s*([A-Za-z]{2,3})?\s*([\d,.+-]+)',change)
+            if old and ((old[1] and old[1].upper()!=b['unit']) or number(old[2])!=number(matches[0][col(1 if m[2]=='收入' else 2)])):
+                raise ValueError('原值或币种与选定月份不符，未修改')
+            j.setdefault('internal',{}).setdefault('originalSources',copy.deepcopy(j['sources']))
             matches[0][col(1 if m[2]=='收入' else 2)]=str(number(m[4]))
             stream=io.StringIO()
             csv.writer(stream).writerows(rows)
@@ -129,6 +144,7 @@ def revise(j,d):
             f['sha']=hashlib.sha256(f['text'].encode()).hexdigest()
             j['inputs']=[{k:v for k,v in src.items() if k!='text'} for src in j['sources']]
         steps=schedule(j)
+        j.pop('reviewExpired',None)
         obsolete=set(files)
     for f in j['files']:
         if f['kind'] in obsolete:f['old']=True
@@ -193,6 +209,7 @@ def review(q,j):
                 note='已列出原文位置'
             report.append('通过 · '+loc+' · '+note)
         except Exception as err:
+            f['stale']=True
             bad.append(dict(owner=f['who'],location=loc,reason=str(err) or type(err).__name__,status='待改',kind=kind))
             report.append('待改 · '+loc+' · '+bad[-1]['reason']+' · 请负责人从原始资料重建')
     j.setdefault('repairsLog',[]).append(dict(version=j['version'],round=j.get('repairs',0),issues=copy.deepcopy(bad)))
@@ -217,6 +234,10 @@ def review(q,j):
 def run(q,j,s):
     if any(i>=j['index'] or (not j['steps'][i].get('out') and i!=j.get('deferred')) for i in s['deps']):raise ValueError('依赖步骤尚未交付')
     stage=s['stage']
+    if stage=='计划预览':
+        proposed=schedule(dict(j,planApproved=True))
+        j['status']='waiting'
+        return describe(dict(j,steps=proposed))+'\n'+j['question']
     if stage=='等待补充':
         j['status']='waiting'
         return j['question']
@@ -225,9 +246,31 @@ def run(q,j,s):
         raise ValueError('当前工具仅支持确定性操作，请启用本机 AI 后重新分派文字任务。')
     if stage=='需要模型':raise ValueError('这项创作需要本机 AI，请在设置中选择模型后重新分派。')
     if stage=='任务范围':return describe(j)
-    if stage=='独立复算':return contracts.independent(j)
+    if stage=='独立复算':return contracts.verification.checked(j,s,contracts.independent(j))
     if stage=='核算汇总':
-        return ('模型草稿有冲突。' if any(t.get('conflict') for t in j['steps']) else '')+'Echo 已复核\n'+j['steps'][s['deps'][-1]]['out']
+        return contracts.verification.summary(j,j['steps'][s['deps'][-1]])
+    if stage=='版本原文对照':
+        from grounding import version_scalar
+        quote=version_scalar(j['text'])
+        if not quote or s['who']!=2 or j['sources']:raise ValueError('请确认来源编号及版本对应的原文')
+        result,s['excerpt']=quote
+        for index in s['deps']:
+            draft=j['steps'][index]
+            if re.sub(r'\s','',draft.get('out','').split('\n')[0])!=re.sub(r'\s','',result):
+                draft['conflict']='模型引文与所需版本原文不符。请核对版本、数值和单位。'
+        return result
+    if stage=='原文逐字对照':
+        from grounding import inline_pair
+        quotes=inline_pair(j['text'])
+        if s['who']!=6 or not quotes or j['sources']:raise ValueError('请提供唯一的原文值和待审稿值')
+        s['quotes']=quotes
+        before,after=(q['value'] for q in quotes)
+        result='两处原值相同，未发现逐字差异。' if before==after else after+' -> '+before
+        for index in s['deps']:
+            draft=j['steps'][index]
+            if draft.get('out','').split('\n')[0].strip()!=result:
+                draft['conflict']='模型与原文逐字对照不同，请核对两处引用。'
+        return result
     if stage=='依赖排序':
         result=contracts.dependencies(j['text'])
         if result.startswith('依赖循环'):j.update(status='waiting',question=result)
@@ -238,7 +281,8 @@ def run(q,j,s):
             raw=(q.root/j['id']/f['name']).read_bytes()
             artifacts.require(hashlib.sha256(raw).hexdigest()==f['sha'],'文件摘要变化')
             assist.check(f['kind'],raw,j)
-        return '已回读当前文件，核对格式与内容结构。生成程序未执行。'
+        if not current_files(j):raise ValueError('没有可核验的交付文件')
+        return contracts.verification.checked(j,s,'已回读当前文件，核对格式与内容结构。生成程序未执行。')
     if stage=='单页修订':
         return '按原版修订单页'
     if s['stage']=='原始数据复算':
@@ -248,9 +292,12 @@ def run(q,j,s):
         return interval(j['text'],j.get('clock',q.clock))
     if s['stage']=='英文讲稿':return '按目标时长生成'
     if s['stage']=='任务分工':return describe(j)
-    if s['stage']=='固定版本复核':return review(q,j)
+    if s['stage']=='固定版本复核':return contracts.verification.checked(j,s,review(q,j))
     if s['stage']=='汇总交付':
         extra='模型意见未核实，请展开模型步骤查看。文件核对范围见复核记录。\n' if any(x['stage']=='模型撰写' for x in j['steps']) else ''
-        return extra+'\n已复核文件\n'+'\n'.join(f['name'] for f in current_files(j).values())+'\n\n未解决项 · 版面和表达请人工终审。'
+        verified=next((x for x in reversed(j['steps']) if x['stage'] in ('固定版本复核','文件核验')),None)
+        if not verified or not contracts.verification.valid(j,verified):raise ValueError('当前版本缺少文件核验记录')
+        title='文件已回读，仍有冲突' if any(x.get('conflict') for x in j['steps']) else '已复核文件'
+        return extra+'\n'+title+'\n'+'\n'.join(f['name'] for f in current_files(j).values())+'\n\n未解决项 · 版面和表达请人工终审。'
     from roles import run as role
     return role(q,j,s)

@@ -32,13 +32,15 @@ const Workspace={
     if(j.revoked)html+='<p class="danger">已撤权，附件和交付记录已清除。</p>';
     if(s&&['running','review'].includes(j.status))html+='<p class="light">'+Team[s.who].name+' · '+esc(s.stage)+' · <span data-elapsed="'+s.start+'">0</span> 秒</p>';
     if(j.question)html+='<p class="light">等待补充 · '+esc(j.question)+'</p>';
+    if(j.status==='waiting'&&j.clarify?.options?.length)html+='<div class="flow" role="group" aria-label="选择回答">'+j.clarify.options.map((label,i)=>'<button class="secondary" data-op="choice'+i+'">'+esc(label)+'</button>').join('')+'</div>';
     if(a){
-      const state=a.conflict?'内容有冲突 · 需核对':a.reviewed?'指定范围已复核':'内容待人工确认';
+      const state=a.conflict?'内容有冲突 · 需核对':a.reviewed&&a.scope&&a.version===j.version?a.scope+' · v'+j.version+' 已复核':a.verdict==='需要澄清'?'等待补充':'内容待人工确认';
       html+='<div class="box txt">'+(a.finished?'步骤已结束':'步骤未全部完成')+' · '+esc(state);
       if(c?.expected.length)html+='<br>'+esc(a.missing.length?'缺少交付 · '+a.missing.join('、'):'文件已回读 · '+c.expected.length+' 项');
       html+='</div>';
     }
-    if(j.files.length)html+='<h3>成果文件</h3>'+j.files.map(f=>'<button class="entry" data-op="download" data-file="'+f.id+'" '+(f.stale?'disabled':'')+'>'+ic('save')+'<span class="info">'+esc(f.name)+'<small>'+Team[f.who].name+' · v'+f.version+' · '+f.size+' B · '+(['weekly','python'].includes(f.kind)?'仅静态检查，未执行 · ':'')+(f.stale?'已失效':f.old?'历史版本':'当前版 · 已回读')+'</small></span></button>').join('');
+    if(j.reviewExpired)html+='<p class="danger">演示文稿已更新，旧复核仅适用于此前版本。</p>';
+    if(j.files.length)html+='<h3>成果文件</h3>'+j.files.map(f=>'<button class="entry" data-op="download" data-file="'+f.id+'" '+(f.stale?'disabled':'')+'>'+ic('save')+'<span class="info">'+esc(f.name)+'<small>'+Team[f.who].name+' · v'+f.version+' · '+f.size+' B · '+(['weekly','python'].includes(f.kind)?'仅静态检查，未执行 · ':'')+(f.stale?'已失效':f.old?'历史版本':j.reviewExpired&&f.kind==='review'?'此前版本复核 · 未覆盖本次修订':'当前版 · 已回读')+'</small></span></button>').join('');
     if(j.inputs?.length)html+='<details><summary>已选资料 · '+j.inputs.length+'</summary>'+j.inputs.map(f=>'<p>'+esc(f.name+' · '+f.scope)+'</p>').join('')+'<button class="secondary danger" data-op="revoke">撤权并清除本任务成果</button></details>';
     if(j.event&&j.status==='waiting')html+='<button class="primary" data-op="confirm">确认本地待办</button>';
     if(j.confirmed)html+='<p class="light">已确认本地待办 · 未设置后台通知或外部日历同步</p>';
@@ -49,7 +51,9 @@ const Workspace={
     if(j.steps.at(-1)?.out)html+='<h3>'+(j.steps.at(-1).source==='本机 AI'?'模型输出 · 请核实':'执行结果')+'</h3><div class="box txt">'+esc(j.steps.at(-1).out)+'</div>';
     for(const step of j.steps){
       const d=step.calculation;
-      if(d)html+='<details class="numbers"><summary>工具复算 · '+esc(d.operation)+' · '+d.samples.length+' 项</summary><p>'+esc(d.samples.map(x=>x.raw).join('、'))+'</p><p>'+esc(d.excluded.map(x=>x.raw+'（'+x.reason+'）').join('、'))+'</p></details>';
+      if(d)html+='<details class="numbers"><summary>工具复算 · '+esc(d.operation)+' · '+d.samples.length+' 项</summary><p>'+esc(d.samples.map(x=>x.raw+(x.reason?'（'+x.reason+'）':'')).join('、'))+'</p><p>'+esc(d.excluded.map(x=>x.raw+'（'+x.reason+'）').join('、'))+'</p></details>';
+      if(step.excerpt)html+='<details><summary>引文原文 · '+esc(step.provider)+'</summary><p>'+esc(step.excerpt)+'</p></details>';
+      if(step.quotes)html+='<details><summary>逐字对照依据 · 仅核对本次输入</summary>'+step.quotes.map(q=>'<p>'+esc((q.role==='original'?'原文':'草稿')+' · 第 '+(q.start+1)+'–'+q.end+' 字 · '+q.value)+'</p>').join('')+'</details>';
       if(step.conflict)html+='<p class="danger">'+esc(step.conflict)+'</p>';
     }
     if(c)html+='<details><summary>任务要求 · v'+c.version+'</summary><p>'+esc(c.goal)+'</p><p>'+esc(c.success)+'</p></details>';
@@ -58,8 +62,10 @@ const Workspace={
       html+='<h3>编辑分工</h3>'+j.steps.map((s,i)=>i<j.index?'':'<div class="row">'+esc(s.stage)+'<span>'+Team[s.who].name+'</span>'+((s.stage==='模型撰写'||s.stage==='英文讲稿')?'<select aria-label="改派负责人" data-index="'+i+'">'+Team.filter(t=>s.stage==='模型撰写'||[0,5].includes(t.id)).map(t=>'<option value="'+t.id+'" '+(s.who===t.id?'selected':'')+'>'+t.name+'</option>').join('')+'</select>':'')+'</div>').join('')
     }
     if(['done','partial','paused','failed','waiting'].includes(j.status)){
-      html+='<label>追加约束或修改任务<input id="revision" class="field" maxlength="1000" placeholder="只改讲稿为 4 分钟"></label><button class="secondary" data-op="revise">生成新版本</button>';
+      const asking=j.status==='waiting'&&j.question;
+      html+='<label>'+(asking?'补充说明':'追加约束或修改任务')+'<input id="revision" class="field" maxlength="1000" placeholder="'+(asking?'输入回答或完整更正内容':'只改讲稿为 4 分钟')+'"></label><button class="secondary" data-op="revise">'+(asking?'提交回答':'生成新版本')+'</button>';
     }
+    if(j.clarifications?.length)html+='<details><summary>原始要求及补充记录</summary><p>'+esc(j.original)+'</p>'+j.clarifications.map(x=>'<p>v'+x.version+' · '+esc(x.question||'更改要求')+'<br>'+esc(x.answer)+'</p>').join('')+'</details>';
     if(j.history.length>1){
       html+='<details><summary>交接记录 · '+j.history.length+'</summary>'+j.history.map(s=>'<p><b>'+Team[s.who].name+' · v'+s.input+'</b> '+esc(s.stage)+' · '+esc(s.provider)+'<br>'+esc((s.error||s.out||'').slice(0,200))+'</p>').join('')+'</details>';
     }
@@ -114,7 +120,8 @@ const Workspace={
      Engine.persist();notify('存档已更新');return
    }
    if(action==='revoke'&&!confirm('清除本任务的上传资料和文件？本地待办将保留。'))return;
-   await this.api('action',{id:j.id,rev:j.rev,action,text:$('#revision')?.value});await this.sync()
+   const answer=action.startsWith('choice')?j.clarify?.options?.[Number(action.slice(6))]:null;
+   await this.api('action',{id:j.id,rev:j.rev,action:answer?'revise':action,text:answer??$('#revision')?.value});await this.sync()
  },
  clearFiles(){this.topic='';this.uploads=[];this.previews=[];$('#files').value='';$('#attach small').textContent=''},
  inputs(){

@@ -8,7 +8,7 @@ from runtime import Queue
 from inference import infer
 
 if __name__=='__main__':
-    dest=ROOT/'docs/evidence/rc4'/str(time.time_ns()//1000000)
+    dest=ROOT/'docs/evidence/rc6'/str(time.time_ns()//1000000)
     dest.mkdir(parents=True,exist_ok=True)
     print('Evidence',dest,flush=True)
     with SERVICE,tempfile.TemporaryDirectory(dir=ROOT) as tmp, Queue(tmp,infer) as q:

@@ -5,7 +5,7 @@ import socket, subprocess, json, time, os
 ROOT=Path(__file__).resolve().parents[1]
 def run():
     if os.name!='nt':raise SystemExit('Windows required')
-    folder=ROOT/'docs/evidence/rc4'/str(time.time_ns()//1000000)
+    folder=ROOT/'docs/evidence/rc6'/str(time.time_ns()//1000000)
     folder.mkdir(parents=True,exist_ok=True)
     for occupied in (False,True):
         with socket.socket() as s:

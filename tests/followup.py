@@ -11,15 +11,21 @@ def read(p):
     assert len(data)==len(set(r['index'] for r in data))
     return data
 
-def retry(mode,series,prior,tag,roles=None):
+def retry(mode,series,prior,tag,roles=None,fresh=False):
     history=series=='legacy'
     prompts=list(cases()) if history else DATA
-    source=(ROOT/'docs/evidence/live' if history and prior.startswith('rc4-') else OUT)/(prior+'.jsonl')
+    directory=OUT
+    if fresh:
+        assert not history
+        directory=ROOT/'docs/evidence/rc6'
+        prompts=json.loads((ROOT/'tests/fresh.json').read_text(encoding='utf8'))
+    source=(ROOT/'docs/evidence/live' if history and prior.startswith('rc4-') else directory)/(prior+'.jsonl')
     rows=read(source)
     ids=set()
     for r in rows:
         i=r['index']
         assert 0<i<=80 and r.get('prompt',r.get('job',{}).get('text'))==prompts[i-1][1]
+        if fresh:assert r.get('protocol',r.get('mode'))==mode
         if roles is not None and prompts[i-1][0] not in roles:continue
         if history and 'passed' in r:
             assert r['model']==(SMALL if mode=='2b' else BIG)
@@ -31,9 +37,9 @@ def retry(mode,series,prior,tag,roles=None):
     if series=='auto':assert mode=='auto'
     if series=='raw':assert mode!='auto'
     model={'auto':'auto','2b':SMALL,'4b':BIG}[mode]
-    path=OUT/(tag+'-'+series+'-'+mode+'.jsonl')
+    path=directory/(tag+'-'+series+'-'+mode+'.jsonl')
     label='failure-only-'+series+'-'+str(sorted(ids))+'-'+hashlib.sha256(source.read_bytes()).hexdigest()
-    done=batch(path,model,label,['followup.py','ai_cases.py','protocol.py','heldout.py','live_suite.py','strict.py','holdout.json'])
+    done=batch(path,model,label,['followup.py','ai_cases.py','protocol.py','heldout.py','live_suite.py','strict.py','fresh.json' if fresh else 'holdout.json'])
     tested={r['index'] for r in done}
     assert tested<=ids
     outputs=[]
@@ -78,6 +84,7 @@ if __name__=='__main__':
     parser.add_argument('prior')
     parser.add_argument('tag')
     parser.add_argument('--roles',type=int,nargs='+',choices=range(-1,7))
+    parser.add_argument('--fresh',action='store_true')
     args=parser.parse_args()
     if not all(re.fullmatch('[a-zA-Z0-9-]+',x) for x in [args.prior,args.tag]):parser.error('batch')
     with SERVICE:

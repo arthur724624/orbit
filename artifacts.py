@@ -136,7 +136,7 @@ def speech(b,minutes):
     buf=BytesIO()
     doc.save(buf)
     require([p.text for p in Document(BytesIO(buf.getvalue())).paragraphs]==groups,'Word 段落')
-    return buf.getvalue(),f'{n} words · {n/125:.2f} min @ 125 wpm'
+    return buf.getvalue(),f'{n} words · 预计 {n/125:.2f} min @ 125 wpm'
 
 def slides(j,b=None,generated=None):
     from pptx import Presentation
@@ -289,8 +289,8 @@ def calendar(event):
 
 def deliver(j,s,out):
     if s['stage']=='单页修订':
-        return out,[('slides.pptx',s.pop('_bytes'))]
-    if s['stage'] in ('仅文字','任务范围','独立复算','核算汇总','依赖排序','文件核验','等待补充','时段复算'):return out,[]
+        return out,[(s.get('kind','slides')+'.pptx',s.pop('_bytes'))]
+    if s['stage'] in ('计划预览','仅文字','任务范围','独立复算','核算汇总','依赖排序','原文逐字对照','版本原文对照','文件核验','等待补充','时段复算'):return out,[]
     if s.get('format'):
         from assist import render,check
         item=render(j,s['format'],out.split('\n依据：')[0].split('\n缺口：')[0])

@@ -137,7 +137,7 @@ def individuals(p,assign,folder,E):
 def layout(p,E):
     p.wait_for_timeout(700)
     info=[]
-    for w,h in [(1366,768),(1920,1080),(393,852),(375,667)]:
+    for w,h in [(1366,768),(1920,1080),(393,852),(375,667),(390,844)]:
         p.set_viewport_size(dict(width=w,height=h))
         p.wait_for_timeout(1000)
         tags=p.locator('.tag')

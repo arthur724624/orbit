@@ -62,6 +62,14 @@ def check(kind,raw,j):
             raise ValueError('缺少对所交付函数的调用断言')
         wanted=re.search(r'(?:实现|名为|函数名为?|named)\s*([a-zA-Z_]\w*)',j['text'],re.ASCII)
         if wanted and wanted[1] not in names:raise ValueError('未保留指定函数名')
+        signature=re.search(r'(?:实现|函数名为?|名为|named)\s*([a-zA-Z_]\w*)\s*\(([\w,\s]*)\)',j['text'],re.ASCII)
+        if signature:
+            expected=[v.strip() for v in signature[2].split(',') if v.strip()]
+            fn=next((n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name==signature[1]),None)
+            if not fn or [arg.arg for arg in fn.args.args]!=expected or fn.args.vararg or fn.args.kwarg or fn.args.kwonlyargs or fn.args.posonlyargs:
+                raise ValueError('函数参数名或顺序与原要求不符，未交付')
+            if '返回' in j['text'] and not any(isinstance(n,ast.Return) and n.value is not None for n in ast.walk(fn)):
+                raise ValueError('函数缺少返回值，未交付')
     elif kind=='slides':
         from pptx import Presentation
         deck=Presentation(BytesIO(raw))
@@ -81,14 +89,15 @@ def edit_slide(raw,s):
     slide=deck.slides[s['page']-1]
     match=re.search(r'(标题|正文|内容)?改[为成]\s*(.+)',s['change'])
     if not match:raise ValueError('请提供新的标题或正文')
-    new=match[2].strip()
+    new=re.split(r'[,，。]\s*(?:其他|其它|其余)',match[2])[0].strip().rstrip('。')
+    if not new:raise ValueError('标题或正文不能为空')
     field=slide.shapes[2] if match[1]=='标题' else slide.shapes[-2]
     if len(new)>(42 if match[1]=='标题' else 120):raise ValueError('文字过长，请缩短后再试')
     old=field.text
     paragraph=field.text_frame.paragraphs[0]
     paragraph.runs[0].text=new
     for run in paragraph.runs[1:]:run.text=''
-    slide.notes_slide.notes_text_frame.text=slide.notes_slide.notes_text_frame.text.replace(old,new)
+    if s.get('kind')!='briefing':slide.notes_slide.notes_text_frame.text=slide.notes_slide.notes_text_frame.text.replace(old,new)
     buf=BytesIO()
     deck.save(buf)
     with zipfile.ZipFile(BytesIO(raw)) as a,zipfile.ZipFile(buf) as b:

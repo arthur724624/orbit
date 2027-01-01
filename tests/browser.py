@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright, expect
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
 sys.path.insert(0,str(ROOT))
-E = ROOT/'docs'/'evidence'/'rc4'/str(time.time_ns()//1000000)
+E = ROOT/'docs'/'evidence'/'rc6'/str(time.time_ns()//1000000)
 E.mkdir(parents=True, exist_ok=True)
 MODE = sys.argv[1] if len(sys.argv)>1 else 'nexus'
 TASK = '收入 RM3200，支出 RM1780，算出结余与储蓄率，并列出过程'
@@ -55,7 +55,7 @@ def main(tmp):
         port=str(sock.getsockname()[1])
     url='http://127.0.0.1:'+port+'/'
     args=[sys._base_executable,'-B',str(ROOT/'office.py'),'--port',port,'--no-browser']
-    if MODE not in ('ai','liveflow','live-tail','rcfiles','utar','grounded'):args.append('--no-ai')
+    if MODE not in ('ai','liveflow','live-tail','rcfiles','utar','grounded','office6','perf6','evidence6','reconcile6'):args.append('--no-ai')
     print('Evidence:',E,flush=True)
     args+=['--data-dir',str(tmp),'--test-clock','2026-12-31T20:00']
     server=subprocess.Popen(args,cwd=ROOT,env={**os.environ,'PYTHONPATH':os.pathsep.join(sys.path)})
@@ -75,7 +75,7 @@ def main(tmp):
             page.set_default_timeout(8000)
             page.goto(url)
             try:
-                if MODE in ('rcfiles','utar','numbers','grounded'):
+                if MODE in ('rcfiles','utar','numbers','grounded','office6','clarify5','policy6','perf6','evidence6','reconcile6'):
                     import rc_ui
                     getattr(rc_ui,MODE)(page,assign,tmp,E)
                 elif MODE=='ai':

@@ -44,6 +44,6 @@ const AIControl={
    const d=s.metrics;
    if(!d)return '';
    const v=d.loaded?.find(m=>m.model===d.model)?.vram;
-   return '<p class="light">'+esc(d.reason)+(d.switch_ms?' · 切换释放 '+d.switch_ms+' ms':'')+' · 首次输出 '+(d.first_ms??'未知')+' ms · '+(d.tokens_s??'未知')+' tokens/s'+(v!=null?' · 模型显存 '+Math.round(v/1048576)+' MiB':'')+'</p>'
+   return '<p class="light">'+esc(d.reason)+(d.attempts?.length>1?' · 推理尝试 '+d.attempts.length+' 次':'')+(d.switch_ms?' · 切换释放 '+d.switch_ms+' ms':'')+' · 首个非空片段 '+(d.first_ms??'未知')+' ms · '+(d.tokens_s??'未知')+' tokens/s'+(v!=null?' · 模型显存 '+Math.round(v/1048576)+' MiB':'')+'</p>'
  }
 };

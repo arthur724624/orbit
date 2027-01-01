@@ -34,12 +34,33 @@ def parse_local(text,clock=None,old=None):
     minutes=sum(int(d[1])*(60 if re.search('小时|hour|jam',d[2]) else 1) for d in dur) if dur else 30
     if old and not dur:minutes=int((datetime.fromisoformat(old['end'])-datetime.fromisoformat(old['start'])).total_seconds()/60)
     for d in reversed(dur):t=t[:d.start()]+' '+t[d.end():]
+    unclear=r'(?:未定|没有确定|没定|待定|未确定|不确定|未决定|待确认|未明确)'
+    if re.search(rf'{unclear}.{{0,5}}(?:上下午|上午|下午)|(?:上下午|上午|下午)(?:还|尚|仍|暂时|都|是|\s)*{unclear}|上午.{{0,4}}(?:还是|或)下午|am or pm',t):
+        raise ValueError('上午或下午尚未确定，请先指定。')
     times=list(re.finditer(r'(?<!\d)(\d{1,2})\s*(?:(?:[:.点时])\s*(\d{1,2}|半)?|(?=(?:am|pm|pagi|petang|malam)\b))',t))
+    if len(times)==2 and re.search('到|至|结束|until|till|hingga',t):
+        left,right=times
+        explicit=re.search('明早|明晚|今晚|早|晚|pm|am|上午|下午|pagi|petang|malam',t[:left.start()],re.I)
+        def decode(item,period):
+            h=int(item[1])
+            minute=30 if item[2]=='半' else int(item[2] or 0)
+            if re.search(r'晚|pm|下午|petang|malam',period) and h<12:h+=12
+            if re.search(r'早|am|上午|pagi|凌晨',period) and h==12:h=0
+            return datetime(day.year,day.month,day.day,h,minute,tzinfo=TZ)
+        period=explicit[0] if explicit else ''
+        if not period and ':' not in left[0] and int(left[1])<=12:raise ValueError('请确认开始时段是上午还是下午')
+        between=t[left.end():right.start()]
+        other=re.search('早|晚|pm|am|上午|下午|凌晨|pagi|petang|malam',between)
+        start=decode(left,period)
+        end=decode(right,other[0] if other else period)
+        if end<=start:
+            if re.search('次日|翌日|隔天|跨夜|next day',between):end+=timedelta(days=1)
+            else:raise ValueError('结束时间不晚于开始时间，请注明是否跨日')
+        if dur and end-start!=timedelta(minutes=minutes):raise ValueError('结束时刻与时长不一致')
+        return start,end
     if len(times)!=1:raise ValueError('请提供唯一的开始时间 HH:MM')
     m=times[0]
     hour=int(m[1])
-    if re.search(r'(?:未定|没有确定|没定|待定|未确定|不确定).{0,5}(?:上下午|上午|下午)|上午.{0,4}(?:还是|或)下午|am or pm',t):
-        raise ValueError('上午或下午尚未确定，请先指定。')
     halfday=re.search(r'am\b|pm\b|早|晚|中午|上午|下午|凌晨|pagi|petang|malam|tonight',t)
     if not halfday and 1<=hour<=12 and not re.search(r'[:.]',m[0]):
         if old:

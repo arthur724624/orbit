@@ -1,7 +1,7 @@
 """One persistent scheduler. Only a matching in-flight revision can commit."""
 import json, time, secrets, sqlite3, threading, re
 from pathlib import Path
-import contracts
+import contracts, verification
 from quantities import Clarify
 import workers, sources, calendar_tool, artifacts, hashlib, flow
 
@@ -92,7 +92,7 @@ class Queue:
         with self.cv:
             dup=self.db.execute('SELECT body FROM jobs WHERE project=? AND k=?',(p,k)).fetchone()
             if dup: return json.loads(dup[0])
-            j=dict(id=uid(),key=k,project=p,time=now(),text=text,target=target,real=True,
+            j=dict(id=uid(),key=k,project=p,time=now(),text=text,original=text,clarifications=[],target=target,real=True,
                    model=model,rev=0,version=1,status='queued',index=0,history=[],files=[],sources=files,inputs=[{k:v for k,v in f.items() if k!='text'} for f in files])
             j['clock']=self.clock or calendar_tool.datetime.now(calendar_tool.TZ).isoformat()
             j['steps']=self.plan_job(j)
@@ -193,7 +193,7 @@ class Queue:
             if action=='revoke' and j['inputs']:
                 for f in j['files']:
                     (self.root/j['id']/f['name']).unlink(missing_ok=True)
-                for k in ('issues','contract','acceptance','question','pending_base','edit_text','repairsLog'):j.pop(k,None)
+                for k in ('issues','contract','acceptance','question','pending_base','edit_text','repairsLog','clarifications','clarify','snapshots','internal','reviewExpired','awaitPlan'):j.pop(k,None)
                 j['revoked']=True
                 j.update(sources=[],inputs=[],files=[],steps=[],index=0,history=[],status='cancelled',error='资料已撤权，已清除提取内容和执行记录。')
                 j.pop('event',None)
@@ -254,7 +254,7 @@ class Queue:
                 s=j['steps'][j['index']]
                 ai=s['stage']=='模型撰写'
                 s['queuedMs']=max(0,now()-(j['history'][-1]['end'] if j['history'] else j['time']))
-                for key in ('end','error','unread'):s.pop(key,None)
+                for key in ('end','error','unread','receipt','checked','conflict','invalid','comparison'):s.pop(key,None)
                 s.update(start=now(),attempt=s['attempt']+1,input=j['version'],source='本机 AI' if ai else '工具',
                          provider=j['model'] if ai else s['stage'])
                 j['status']='review' if s['who']==6 else 'running'
@@ -263,6 +263,7 @@ class Queue:
             items=[]
             try:
                 out=workers.execute(self,j,s)
+                verification.assert_checked(j,s,out)
                 contracts.compare(j,s,out)
                 out,items=artifacts.deliver(j,s,out)
                 if not out: raise ValueError('步骤没有有效输出')
@@ -271,14 +272,15 @@ class Queue:
                 if j['status'] in ACTIVE: j['status']='done' if j['index']==len(j['steps']) else 'queued'
             except Clarify as err:
                 s.update(out=str(err),end=now())
-                j.update(status='waiting',question=str(err),index=j['index']+1)
+                j.update(status='waiting',question=str(err),clarify=err.details,index=j['index']+1)
             except Exception as err:
+                if s['stage'] in verification.REVIEWS or s['stage']=='核算汇总':s['conflict']=str(err)[:240]
                 s.update(end=now(),error=str(err)[:500] or type(err).__name__)
                 from inference import ModelError
                 later=j['steps'][j['index']+1:]
                 # Only replay read-only deterministic steps when the user retries.
                 if ai and isinstance(err,ModelError) and not s.get('output') and later and all(
-                    x['stage'] in ('十进制计算','时段复算','依赖排序','独立复算','核算汇总') and not x.get('output') for x in later):
+                    x['stage'] in ('十进制计算','时段复算','依赖排序','原文逐字对照','版本原文对照','独立复算','核算汇总') and not x.get('output') for x in later):
                     j.update(deferred=j['index'],index=j['index']+1,status='queued')
                 else:j.update(status='failed',error=s['error'])
             with self.cv:
@@ -297,6 +299,8 @@ class Queue:
                     s['readyMs']=now()-s['start']
                     if s.get('output') and s['stage']=='模型撰写' and s.get('out'):
                         s['verification']='文件回读与结构检查，内容需人工核实'
+                    if s['stage'] in verification.REVIEWS and s.get('out') and not s.get('error') and not j.get('issues'):
+                        s['receipt']=verification.receipt(j,s)
                     contracts.assess(j)
                     j['history'].append(s.copy())
                     self.save(j)

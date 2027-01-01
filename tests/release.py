@@ -9,7 +9,7 @@ CHECK.mkdir(exist_ok=True)
 DIST=ROOT/'dist'
 DIST.mkdir(exist_ok=True)
 from datetime import datetime
-NAME='Orbit-Office-v1.0-rc4-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+NAME='Orbit-Office-v1.0-rc6-'+datetime.now().strftime('%Y%m%d-%H%M%S-%f')
 FILES="""office.py workers.py roles.py runtime.py artifacts.py calendar_tool.py flow.py lookup.py sources.py
 Start-Office.cmd Install-Office.cmd Diagnose-Office.cmd README.md INTEGRATION.md START-HERE.md
 requirements.txt requirements-dev.txt web/index.html web/app.js web/engine.js web/office.js web/workspace.js
@@ -21,10 +21,10 @@ tests/test_modes.py tests/test_boundaries.py tests/test_flow.py tests/accept_ui.
 tests/models.py tests/release.py Install-AI.cmd ai_install.py local_ai.py inference.py assist.py structured.py
 web/ai.js tests/test_local_ai.py tests/test_dates.py tests/test_assist.py tests/test_ai_routing.py
 tests/test_switch.py tests/probe_ai.py tests/ai_cases.py tests/live_suite.py tests/ai_browser.py tests/report_live.py tests/test_crosscheck.py tests/tune_gpu.py tests/launcher.py tests/auto_models.py
-contracts.py quantities.py grounding.py tests/test_grounding.py tests/followup.py tests/second_pass.py tests/test_numeric_review.py tests/audit_failures.py tests/test_audit_failures.py docs/RC-PROGRESS.md
+amounts.py verification.py tests/test_rc5.py tests/test_rc6.py tests/fresh.json tests/fresh_report.py contracts.py quantities.py grounding.py tests/test_grounding.py tests/followup.py tests/second_pass.py tests/test_numeric_review.py tests/audit_failures.py tests/test_audit_failures.py docs/RC-PROGRESS.md
 tests/test_rc_flow.py tests/test_rc_numbers.py tests/test_rc_guard.py tests/test_rc_safety.py tests/test_scoring.py
 tests/protocol.py tests/strict.py tests/heldout.py tests/holdout.json tests/rc_report.py tests/rc_ui.py tests/rc_probe.py
-tests/render.ps1 tests/render_samples.py tests/recheck.py tests/reflow.py""".split()
+tests/excel_readback.ps1 tests/render.ps1 tests/render_samples.py tests/recheck.py tests/reflow.py""".split()
 
 def build():
     with tempfile.TemporaryDirectory(dir=CHECK) as stage:
@@ -45,11 +45,14 @@ def build():
         with ZipFile(target) as verified:
             assert not verified.testzip() and set(verified.namelist())=={NAME+'/'+name for name in FILES}
             blocked={'.git','.check','.venv','.orbit','.orbit-ai','evidence','__pycache__'}
+            assert not any('PROMPT' in n or 'orbit_rc_checks' in n for n in FILES)
             assert len(FILES)==len(set(FILES))
             for name in FILES:
                 relative=Path(name)
                 assert not relative.is_absolute() and not blocked.intersection(relative.parts) and '..' not in relative.parts
-                assert verified.read(NAME+'/'+name)==(ROOT/name).read_bytes()
+                content=verified.read(NAME+'/'+name)
+                assert content==(ROOT/name).read_bytes()
+                assert str(ROOT).encode() not in content and ROOT.as_posix().encode() not in content
             assert {p.name for p in ROOT.glob('*.py')}<=set(FILES)
             import hashlib
             print('ZIP SHA256',hashlib.sha256(target.read_bytes()).hexdigest(),flush=True)

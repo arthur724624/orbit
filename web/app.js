@@ -133,7 +133,7 @@ function renderPanel(){
    if(localHost)html+=AIControl.panel();
    else html+='<p id="localTip">此预览仅提供演示模式。要接入本地模型，请在电脑上解压独立版并运行 Start-Office.cmd，然后从这里选择已安装的模型。</p>';
    if(localHost)html+=Workspace.settings();
-   html+='<h3>画面</h3><label class="row">显示成员姓名<input type="checkbox" data-pref="names" '+(prefs.names?'checked':'')+'></label><label class="row">角色动作与镜头过渡<input type="checkbox" data-pref="motion" '+(prefs.motion?'checked':'')+'></label><h3>操作</h3><p>拖动画面旋转，滚轮或双指缩放。点击人物或姓名进入工位，点击办公室回到全景。输入框留空时点分派可填入示例。</p><p class="sub" style="margin-top:18px">Orbit v1.0-rc4 · '+scene.renderer+' · 独立运行</p>'
+   html+='<h3>画面</h3><label class="row">显示成员姓名<input type="checkbox" data-pref="names" '+(prefs.names?'checked':'')+'></label><label class="row">角色动作与镜头过渡<input type="checkbox" data-pref="motion" '+(prefs.motion?'checked':'')+'></label><h3>操作</h3><p>拖动画面旋转，滚轮或双指缩放。点击人物或姓名进入工位，点击办公室回到全景。输入框留空时点分派可填入示例。</p><p class="sub" style="margin-top:18px">Orbit v1.0-rc6 · '+scene.renderer+' · 独立运行</p>'
  }
  $('#title').innerHTML=title;contents.innerHTML=html;contents.scrollTop=scroll
 }

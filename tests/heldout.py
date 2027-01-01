@@ -44,12 +44,16 @@ def grade(j,product,kind,ref,who):
              ref[0] in x.replace(' ','') and ref[1] in x.replace(' ','') for x in texts[1:3]) or not affirmative(texts[2]):return 'team-incomplete'
     return 'pass' if verdict(kind,ref,texts[-1],tool) else 'content'
 
-def run(mode,tag):
+def run(mode,tag,*,fresh=False):
+    datafile='fresh.json' if fresh else 'holdout.json'
+    tasks=json.loads((ROOT/'tests'/datafile).read_text(encoding='utf8')) if fresh else DATA
+    assert len(tasks)==len({x[1] for x in tasks})==80 and all(sum(w==i for w,*_ in tasks)==10 for i in range(-1,7))
     model={'2b':SMALL,'4b':BIG,'auto':'auto'}[mode]
     product=mode=='auto'
-    OUT.mkdir(exist_ok=True,parents=True)
-    path=OUT/(tag+'-'+mode+'.jsonl')
-    rows=batch(path,model,'holdout-v1-'+mode,['holdout.json','heldout.py','strict.py'])
+    dest=ROOT/'docs/evidence/rc6' if fresh else OUT
+    dest.mkdir(exist_ok=True,parents=True)
+    path=dest/(tag+'-'+mode+'.jsonl')
+    rows=batch(path,model,('internal-v2-seed73-480s-'+mode if fresh else 'holdout-v1-'+mode),[datafile,'heldout.py','strict.py'])
     done={r['index'] for r in rows}
     originals=[]
     def infer(data):
@@ -58,7 +62,7 @@ def run(mode,tag):
         return answer
     with SERVICE,tempfile.TemporaryDirectory(dir=ROOT) as tmp,(Queue if product else ModelOnly)(tmp,infer,clock='2028-02-28 08:00') as q:
         assert {SMALL,BIG}<=set(inference.status()['models'])
-        for i,(who,text,kind,ref) in enumerate(DATA,1):
+        for i,(who,text,kind,ref) in enumerate(tasks,1):
             if i in done:continue
             start=time.monotonic()
             originals.clear()
@@ -70,7 +74,7 @@ def run(mode,tag):
                 j=q.action(dict(project='private',action='cancel',rev=j['rev'],id=j['id']))
                 outcome='timeout'
             else:outcome=grade(j,product,kind,ref,who)
-            row=dict(index=i,prompt=text,role=NAMES[who] if who>=0 else 'Team',kind=kind,protocol=mode,
+            row=dict(index=i,prompt=text,acceptance=j.get('acceptance'),event=bool(j.get('event')),role=NAMES[who] if who>=0 else 'Team',kind=kind,protocol=mode,
                      status=j['status'],result=outcome,error=j.get('error',''),duration=round(time.monotonic()-start,3),
                      raw=list(originals),steps=j['history'],files=j['files'],hardware=resources() if i%5==1 else None)
             print(mode,i,row['role'],j['status'],outcome,row['duration'],flush=True)
@@ -84,6 +88,7 @@ if __name__=='__main__':
     p=argparse.ArgumentParser()
     p.add_argument('mode',choices=['2b','4b','auto'])
     p.add_argument('tag')
+    p.add_argument('--fresh',action='store_true')
     args=p.parse_args()
     if not re.fullmatch('[a-zA-Z0-9-]+',args.tag):p.error('tag')
-    run(args.mode,args.tag)
+    run(args.mode,args.tag,fresh=args.fresh)

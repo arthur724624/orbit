@@ -128,14 +128,18 @@ def infer(data,call=None):
     if data.get('structured'):
         from structured import spec
         payload['format']=spec(data) or SCHEMA
+    attempts=[]
     for attempt in range(3):
         try:
+            attempts.append(dict(model=model,gpu=payload['options'].get('num_gpu')))
             result=call('/api/generate',payload,timeout=300)
             break
         except ModelError as err:
+            attempts[-1]['error']='资源不足'
             if not any(x in str(err).lower() for x in ('memory','alloc','cuda','out of','runner process','内存')):raise
             if attempt==0 and requested=='auto' and model==BIG and SMALL in available:
                 model=payload['model']=SMALL
+                release_before_switch(model)
                 payload['options'].pop('num_gpu',None)
                 reason='资源不足，改用 2B'
             elif payload['options'].get('num_gpu'):
@@ -148,7 +152,7 @@ def infer(data,call=None):
     else:raise ModelError('模型显存和内存均不足')
     metrics=result['metrics']
     if metrics['model']!=model:raise ModelError('响应模型与调度不符')
-    metrics.update(reason=reason,switch_ms=switch_ms,gpu_layers_requested=payload['options'].get('num_gpu'))
+    metrics.update(attempts=attempts,reason=reason,switch_ms=switch_ms,gpu_layers_requested=payload['options'].get('num_gpu'))
     try:metrics['loaded']=loaded()
     except ModelError:pass
     data['metrics']=metrics

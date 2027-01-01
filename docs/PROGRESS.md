@@ -1,5 +1,20 @@
 # ORBIT 独立版开发日志
 
+## 2027-01-01 · v1.0-rc6，保留候选版
+
+从 RC4 的未提交检查点继续。RC5 将数值双路径从 16/32 修复到 32/32，并在真实界面验证原任务澄清。RC6 修订模型分工、收支复核、日程语义、上传权限、撤权、修订依赖及版本下载。通过 UTAR 六步和 Office 原生回读。详细日志见 [RC-PROGRESS.md](RC-PROGRESS.md) 最新章节。
+
+在相同源码、合成时钟与独立模型下首次运行 80 道内部新题。2B 27/80、4B 46/80、自动 54/80。自动模式含真实工具。后续改动的定向回归单独计分，不能用于发布。参见 [验收](ACCEPTANCE.md) 和 [限制](KNOWN-ISSUES.md)。开发指令、原始证据、私有模型和用户库不随包分发。
+
+工作区恢复时先核对 Git、进程和 docs/evidence/rc6/20270101-1703/commands.txt。原题日志可在根目录用 PowerShell 只读重判。下列命令不加载模型，不覆盖首答。
+
+~~~powershell
+$py = '.\.venv\Scripts\python.exe'
+& $py -B -X utf8 -c "import sys;sys.path.insert(0,'tests');from fresh_report import report;report('rc6-20270101-1709')"
+& $py -B -X utf8 -m unittest discover -s tests -v
+node tests/engine.cjs
+~~~
+
 ## 2026-12-31 · v1.0-rc4，正式发布未通过
 
 基于 RC2 延续开发。RC3 修复样本选择错误、团队漏交附件和仅用文字复核，RC4 增加分步结果核对、日程改口、来源警告、明确权限、历史隔离、失败恢复及真实双模型评测。UTAR 三版文件、跨项目撤权、独立主题后续请求已在 Chrome 下载验证。模型首轮成绩未达到原有门槛。

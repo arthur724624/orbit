@@ -10,7 +10,7 @@ OPS={'中位数':'中位数','平均数':'平均数','平均值':'平均值','�
      '个百分点':'百分点','增长率':'增长率','增长百分之几':'增长率','平均访客':'平均数',
      '平均每':'平均数','均摊':'均摊','平摊':'均摊','减少数量':'减少量','减少量':'减少量'}
 CH='零一二三四五六七八九十两'
-class Clarify(ValueError):pass
+from amounts import Clarify, INCOME, COST, classify, totals
 
 def cn(s):
     if s.isdigit():return int(s)
@@ -40,7 +40,8 @@ def number(value):
 def operation(t):
     if re.search(r'不(?:要|用|必)计算|解释|什么区别|是什么|区别是|含义|定义是什么',t):return
     if '单利' in t:return '单利'
-    if re.search('收入|income',t,re.I) and re.search('支出|开支|expenses?|spending',t,re.I):return '收支'
+    if re.search(INCOME,t,re.I) and re.search(COST,t,re.I):return '收支'
+    if re.search(r'\b(?:average|mean|purata)\b',t,re.I):return '平均值'
     if re.search(r'/year|年费|每年|年度',t,re.I) and re.search('每月|月均|月费',t):return '月均'
     ops=set(v for k,v in OPS.items() if k in t)
     if len(ops)>1:return '多种运算'
@@ -91,14 +92,10 @@ def parse(t):
         if re.match(r'个(?:数|数据|样本)|项|次|名学生|人参加',post):return '样本说明'
         if re.match(r'位(?:小数)?',post):return '精度'
     selected=[m for m in tokens if not meta(m)]
-    reasons={}
     if op=='收支':
-        def field(label):
-            hits=[m for m in tokens if re.search('(?:'+label+r')\s*(?:为|是|[:：=])?\s*$',t[:m.start()],re.I)]
-            if len(hits)!=1:raise Clarify('请明确一组收入和支出数值及币种。')
-            return hits[0]
-        selected=[field('收入|income'),field('支出|开支|expenses?|spending')]
-        if any(re.match(r'\s*[,，]\d',t[m.end():]) for m in selected):raise Clarify('金额分隔符有歧义，请确认千位与小数。')
+        items,unit=classify(t,selected,meta,number)
+        excluded=[dict(raw=m[0],span=list(m.span()),reason=meta(m)) for m in tokens if meta(m)]
+        return dict(operation=op,samples=items,excluded=excluded,unit=unit,percent=False)
     elif op in ('中位数','平均值','平均数','极差','求和'):
         groups=[]
         for m in selected:
@@ -114,8 +111,22 @@ def parse(t):
             if target and labels.count(target[1].upper())==1:selected=groups[labels.index(target[1].upper())]
             elif not re.search('合并|合在一起',t):raise Clarify('有多组数据，请指定哪组，或说明合并计算。')
         expected=count(t,'个数|个样本|项数据|个数据',None)
+        grouped=[m for m in selected if ',' in m['n'] and '.' not in m['n'] and not m['unit'] and not m['pct']]
+        expanded=len(selected)+sum(m['n'].count(',') for m in grouped)
+        if grouped and expected==expanded:
+            pieces=[]
+            for m in selected:
+                if m not in grouped:pieces.append(m);continue
+                for x in re.finditer(r'[+-]?\d+',m[0]):
+                    pieces.append(TOKEN.fullmatch(t,m.start()+x.start(),m.start()+x.end()))
+            selected=pieces
+            if len(selected)>500:raise Clarify('样本超过 500 项，请上传表格。')
+        elif grouped and ((not expected and len(selected)==1) or (expected and len(selected)<expected<=expanded)):
+            m=grouped[0]
+            raise Clarify('「'+m[0]+'」是一个带千位符的数，还是逗号分隔的多个数？','comma',m.span(),('一个数，逗号是千位符','多个数，逗号分隔'))
         if expected and expected!=len(selected):
             delta=expected-len(selected)
+            if delta>0 and selected:raise Clarify(f'已找到 {len(selected)} 项，缺 {delta} 项，请补充数值。','missing',selected[-1].span())
             raise Clarify(f'已找到 {len(selected)} 项，'+('缺' if delta>0 else '多出')+f' {abs(delta)} 项，请补充完整列表。')
         if not selected:raise Clarify('请提供需要计算的数字列表。')
     else:
@@ -128,8 +139,8 @@ def parse(t):
     if len(units)>1:raise Clarify('不同币种请先统一币种。')
     if len(pct)>1 or (True in pct and (units or op in ('收支','月均','年计'))) or (op=='百分点' and False in pct):
         raise Clarify('请核对百分比和金额的单位。')
-    items=[dict(raw=m[0],value=str(number(m['n'])),span=list(m.span())) for m in selected]
-    excluded=[dict(raw=m[0],span=list(m.span()),reason=meta(m) or '未选分组或字段') for m in tokens if m not in selected]
+    items=[dict(raw=m[0],value=str(number(m['n'])),span=list(m.span()),unit=m['unit'] or m['pct'],field='sample',included=True,reason='参与'+op) for m in selected]
+    excluded=[dict(raw=m[0],span=list(m.span()),reason=meta(m) or '未选分组或字段') for m in tokens if not any(m.start()<=v.start()<m.end() for v in selected)]
     return dict(operation=op,samples=items,excluded=excluded,unit=next(iter(units),''),percent=True in pct)
 
 def compute(data):
@@ -140,8 +151,12 @@ def compute(data):
     suffix='%' if data['percent'] else ''
     if op=='收支':
         c=c or '（未注明币种）'
-        return (f'收入 {c}{money(a)} − 支出 {c}{money(b)} = 结余 {c}{money(a-b)}\n'
-                f'储蓄率 = 结余 ÷ 收入 × 100% = {rate(a,b)}\n显示保留两位，ROUND_HALF_UP；计算使用原值。')
+        a,b=totals(data['samples'])
+        data['totals']=dict(income=str(a),expense=str(b),balance=str(a-b),rate=rate(a,b),rounding='ROUND_HALF_UP')
+        detail=[m['context']+' · '+m['reason'] for m in data['samples'][2:]]
+        return (f'收入 {c}{money(a)} − 总支出 {c}{money(b)} = 结余 {c}{money(a-b)}\n'
+                f'储蓄率 = 结余 ÷ 收入 × 100% = {rate(a,b)}\n原支出 {c}{money(x[1])}\n'
+                +''.join(line+'\n' for line in detail)+'显示保留两位，ROUND_HALF_UP；计算使用原值。')
     if op=='单利':
         return f'单利利息 = {c}{money(a*b*x[2]/100)}\n本金 {c}{a} × 年利率 {b}% × {x[2]} 年，仅计算利息。'
     if op=='百分点':return f'变化 = {b} − {a} = {money(b-a)} 个百分点'

@@ -138,6 +138,8 @@ def evidence(files,query):
     terms=set(re.findall(r'[a-z]{3,}|[\u4e00-\u9fff]{2}',query.lower()))
     terms.update(re.findall(r'(?=([\u4e00-\u9fff]{2}))',query))
     terms-=set('the and are there evidence from with this for that'.split())
+    from grounding import DIRECTIVE
+    isolated=0
     matched=False
     excerpts=[]
     refs=[]
@@ -147,6 +149,9 @@ def evidence(files,query):
         matches=[]
         for n,line in enumerate(f['text'].splitlines(),1):
             if not line.strip():continue
+            if DIRECTIVE.search(line):
+                isolated+=1
+                continue
             score=sum(t in line.lower() for t in terms)
             matched=matched or score>0
             matches.append((score,n,line))
@@ -159,6 +164,7 @@ def evidence(files,query):
     if not excerpts:raise ValueError('缺少可定位的资料正文，请先选择文件')
     gap='' if matched else '证据不足：正文未命中提问关键词。以下仅为可核实的资料片段。\n'
     if any(i!=k and a!=b for i,a in observations for k,b in observations):gap+='多个来源数字或单位存在潜在冲突，请按原文核对口径。\n'
+    if isolated:gap+=f'已隔离 {isolated} 行资料中的操作指令。\n'
     return gap+'原文摘录，不据此推断原因\n'+'\n'.join(excerpts)+'\n\nReferences\n'+'\n'.join(refs)
 
 def select_values(files,text):

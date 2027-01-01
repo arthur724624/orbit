@@ -80,7 +80,9 @@ def resources():
 def choose(complex_task,available,free_ram,free_vram,warm):
     if not set(available).intersection((SMALL,BIG)):
         raise ValueError('未找到获准的本地模型，请先运行 Install-AI.cmd')
-    threshold=1200 if warm==BIG else 3600
+    # Loading 4B consumes several GiB including the CPU portion. Use a lower
+    # threshold only when that allocation is already resident.
+    threshold=1800 if warm==BIG else 4200
     low=(free_ram is not None and free_ram<threshold)
     if complex_task and BIG in available and not low:return BIG,'复杂任务'
     if warm==BIG and BIG in available and not low:return BIG,'复用已加载模型'
